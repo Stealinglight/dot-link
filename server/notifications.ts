@@ -327,11 +327,13 @@ export class NotificationInbox {
         else if (previous.secret !== sub.secret) {
           this.rotation = {id, secret: previous.secret, until: Math.min(now + rotationMs, previous.expiresAt, sub.expiresAt)};
         } else if (this.rotation) this.rotation.until = Math.min(this.rotation.until, sub.expiresAt);
-        // A slower, earlier verification must not roll back a newer signing
-        // secret or lifetime. Set iteration follows request order.
-        for (const earlier of this.pendingChecks) {
-          if (earlier === check) break;
-          if (earlier.url === check.url) earlier.cancelled = true;
+        // Only later checks of this same receiver can still renew it. An
+        // overlapping competitor cannot clear a reservation on unsubscribe
+        // or undo a stop after this grant expires. Set order is request order.
+        let earlier = true;
+        for (const pending of this.pendingChecks) {
+          if (pending === check) earlier = false;
+          else if (earlier || pending.url !== check.url) pending.cancelled = true;
         }
         return { id, refreshBefore: new Date(sub.expiresAt).toISOString(), cursor: null, truncated: false as const };
       });

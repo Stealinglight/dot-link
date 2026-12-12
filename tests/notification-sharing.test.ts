@@ -132,6 +132,34 @@ test('an overnight restart keeps the receiver, and another task cannot acquire a
   assert.deepEqual(f.events.map(e => e.name), ['utterance.created','notification.created','utterance.created','notification.created']);
 });
 
+for (const cancel of ['competitor', 'receiver'] as const) {
+  test(`a concurrent verification cannot undo the saved choice when cancelling the ${cancel}`, async t => {
+    const f = fixture(); t.after(f.close);
+    f.control();
+    const other = {...f.notification, delivery: {...f.notification.delivery, url: f.notification.delivery.url + '/other'}};
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const verify = f.sender.verify.bind(f.sender);
+    f.sender.verify = async destination => {
+      if (destination.url === other.delivery.url) await held;
+      return verify(destination);
+    };
+    const pending = f.inbox.subscribe(other);
+    const first = await f.inbox.subscribe({...f.notification, ttlMs: 1000});
+    f.advance(1000);
+    const url = (cancel === 'competitor' ? other : f.notification).delivery.url;
+    await f.inbox.unsubscribe({...f.notification, delivery: {mode: 'webhook', url}});
+    release();
+    await assert.rejects(pending, {reason: cancel === 'competitor' ? 'subscription_conflict' : 'subscription_changed'});
+    assert.equal(f.inbox.sharingIntent()?.activationStopped, cancel === 'receiver');
+    assert.equal(f.inbox.sharingIntent()?.receiverReserved, cancel === 'competitor');
+    if (cancel === 'competitor') {
+      await assert.rejects(f.inbox.subscribe(other), {reason: 'subscription_conflict'});
+      assert.equal((await f.inbox.subscribe(f.notification)).id, first.id);
+    }
+  });
+}
+
 test('a new sharing choice using the live receiver is bound before the next five-second poll', async t => {
   const f = fixture(); t.after(f.close);
   f.control();

@@ -26,7 +26,8 @@ final class FixtureProtocol: URLProtocol {
             if shouldFail { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
             data = try! JSONSerialization.data(withJSONObject: ["notification_id": value["id"]!, "status": "accepted"])
         } else if Self.posts.isEmpty {
-            data = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": false, "notificationReception": "needs_attention", "notifications": []])
+            data = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": false, "notificationReception": "needs_attention",
+                "notificationActivation": "failed", "notificationSubscriptionExpired": true, "notifications": []])
         } else {
             // A previous relay can report readiness without a reception state.
             data = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": true, "notifications": []])
@@ -65,15 +66,64 @@ let sharingID = UUID().uuidString.lowercased()
 forwarder.syncSharing(id: sharingID)
 forwarder.refreshStatus()
 wait { forwarder.statusAvailable }
-check(forwarder.subscriptionReady == false && forwarder.receptionState == "needs_attention")
+check(forwarder.subscriptionReady == false && forwarder.reception?.state == "needs_attention")
+check(forwarder.reception?.expired == true && forwarder.reception?.activation == "failed")
+func status(_ reception: NotificationReception?, suspended: Bool = false, migrating: Bool = false,
+            migrationRequested: Bool = false, paused: Bool = false, sharing: Bool = true,
+            trusted: Bool = true, observing: Bool = true, ledgerHealthy: Bool = true) -> NotificationStatus {
+    .resolve(suspended: suspended, migrating: migrating, migrationRequested: migrationRequested,
+             paused: paused, sharing: sharing, trusted: trusted, observing: observing,
+             ledgerHealthy: ledgerHealthy, reception: reception)
+}
+let expired = forwarder.reception
+check(status(expired) == .expiredFailed)
+check(status(expired, trusted: false, observing: false) == .permission)
+check(status(expired, trusted: true, observing: false) == .waitingForObserver)
+check(status(expired, trusted: true, observing: true) == .expiredFailed)
+check(status(expired, paused: true, trusted: false) == .paused)
+check(status(expired, suspended: true, sharing: false) == .paused)
+check(status(expired, sharing: false, trusted: false) == .sharingOff)
+check(status(expired, migrating: true, trusted: false) == .migration)
+check(status(expired, migrating: true, migrationRequested: true, trusted: false) == .permission)
+check(status(expired, migrating: true, migrationRequested: true) == .migration)
+check(status(nil) == .checking)
+let ready = NotificationReception(["notificationSubscribed": true, "notificationReception": "ready"])
+check(status(ready) == .ready)
+check(status(ready, sharing: false) == .sharingOff)
+check(status(ready, ledgerHealthy: false) == .onHold)
+check(status(ready, paused: true) == .paused)
+check(status(ready, trusted: false) == .permission)
+check(status(NotificationReception(["notificationSubscribed": true, "notificationReception": "off"])) == .checking)
+func remote(_ state: String, expired: Bool = false, activation: String? = nil) -> NotificationStatus {
+    var value: [String: Any] = ["notificationSubscribed": false, "notificationReception": state,
+                                "notificationSubscriptionExpired": expired]
+    value["notificationActivation"] = activation
+    return status(NotificationReception(value))
+}
+check(remote("preparing") == .preparing)
+check(remote("preparing", activation: "accepted") == .waitingForDot)
+check(remote("preparing", expired: true) == .expired)
+check(remote("preparing", expired: true, activation: "pending") == .expiredWaiting)
+check(remote("preparing", expired: true, activation: "accepted") == .expiredWaiting)
+check(remote("stopped", expired: true) == .stopped)
+check(remote("needs_attention") == .failed)
+check(remote("needs_attention", expired: true) == .expiredFailed)
 let controlURL = root.appendingPathComponent("notification-sharing.json")
 func sharing() throws -> [String: Any] { try JSONSerialization.jsonObject(with: Data(contentsOf: controlURL)) as! [String: Any] }
 let initialSharing = try sharing(); check(initialSharing["id"] as? String == sharingID)
 check((try? sharing()["enabled"] as? Bool) == true)
 check((try? FileManager.default.attributesOfItem(atPath: controlURL.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+// The response is delivered on the main queue after the sharing interval changes.
+var receivedOldReply = false
+onChange = { receivedOldReply = true }
+forwarder.refreshStatus()
 allowed = false; forwarder.syncSharing(id: sharingID)
+check(!forwarder.statusAvailable)
 check((try? sharing()["enabled"] as? Bool) == false)
 allowed = true; forwarder.syncSharing(id: sharingID)
+wait { receivedOldReply }
+check(forwarder.reception == nil)
+onChange = {}
 check((try? sharing()["enabled"] as? Bool) == true)
 let resumedSharing = try sharing()
 let sharingEpoch = resumedSharing["epoch"] as! String
@@ -90,7 +140,8 @@ check(FixtureProtocol.posts.isEmpty)
 FixtureProtocol.failNextPost()
 forwarder.observe(fixture("first", source: ""), selected: true)
 wait { forwarder.ledger.entries.first { $0.identity == NotificationReader.opaqueIdentity("first") }?.stage == "dot_notified" }
-wait { forwarder.subscriptionReady == true && forwarder.receptionState == nil }
+wait { forwarder.subscriptionReady == true && forwarder.reception?.state == nil }
+check(status(forwarder.reception) == .ready && forwarder.reception?.expired == false && forwarder.reception?.activation == nil)
 check(FixtureProtocol.posts.count == 2)
 check(FixtureProtocol.posts[0]["sharing_id"] as? String == sharingEpoch)
 check(FixtureProtocol.posts[1]["sharing_id"] as? String == sharingEpoch)

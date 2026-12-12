@@ -55,6 +55,9 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
         #endif
         sut.connectNotifications()
         sut.notifications?.healthTimer?.invalidate()
+        #if !BASELINE
+        checkNotificationSettings()
+        #endif
         sut.render()
         precondition(sut.notifications?.relaySuspended == false)
         displaceBundle()
@@ -157,6 +160,42 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
     }
 
     #if !BASELINE
+    func checkNotificationSettings() {
+        let controller = sut.notifications!
+        let originalLanguage = sut.language, size = sut.window.contentView!.frame.size
+        sut.window.setContentSize(NSSize(width: 580, height: size.height))
+        sut.showingNotifications = true
+        for language in Localization.shared.languages {
+            sut.language = language
+            sut.render()
+            precondition(sut.statusItem.menu!.items.contains { $0.title == controller.notificationSummary })
+            precondition(controller.connectionLabel.stringValue == controller.notificationSummary)
+            let help = controller.statusHelp!
+            for state in NotificationStatus.allCases + [.permission, .expiredFailed, .ready] {
+                controller.displayStatus(state)
+                sut.window.contentView!.layoutSubtreeIfNeeded()
+                sut.stack.layoutSubtreeIfNeeded()
+                let title = controller.connectionLabel
+                precondition(title.stringValue == sut.tr(state.titleKey) && !title.stringValue.hasPrefix("mac."))
+                precondition(help.isHidden == (state.helpKey == nil))
+                precondition(help.stringValue.contains("Dot Link.app") == (state == .permission))
+                precondition((state.indicator == .ready) == (state == .ready))
+                for field in [title, help] where !field.isHidden {
+                    let bounds = NSRect(x: 0, y: 0, width: field.frame.width, height: 1000)
+                    let required = field.cell!.cellSize(forBounds: bounds)
+                    precondition(field.frame.width > 0 && field.frame.width <= 580 - 64 &&
+                                 required.height <= field.frame.height + 1,
+                                 "\(language) \(state) \(field.frame.size) needs \(required)")
+                }
+            }
+        }
+        sut.showingNotifications = false
+        sut.window.setContentSize(size)
+        sut.language = originalLanguage
+        controller.updateState()
+        print("PASS: notification status and guidance fit the Mac settings window in all languages")
+    }
+
     func checkInitialDiscoveryTimeout() {
         let originalLanguage = sut.language
         let pasteboard = NSPasteboard.withUniqueName()

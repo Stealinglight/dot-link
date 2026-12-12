@@ -4,13 +4,51 @@ import UserNotifications
 
 final class NotificationSourcesStack: NSStackView { override var isFlipped: Bool { true } }
 
+extension NotificationStatus {
+    var titleKey: String {
+        switch self {
+        case .paused: return "mac.notifications_paused"
+        case .migration: return "mac.waiting_to_move_notifications"
+        case .sharingOff: return "mac.notification_sharing_off"
+        case .permission: return "mac.notification_access_needed"
+        case .waitingForObserver: return "mac.notification_reconnecting"
+        case .onHold: return "mac.check_the_notification_ledger_notification_sharing_is_on_hold"
+        case .checking: return "mac.notification_reception_checking"
+        case .preparing: return "mac.connect_dot_to_notification_events"
+        case .waitingForDot: return "mac.notification_reception_waiting"
+        case .expired, .expiredWaiting, .expiredFailed: return "mac.notification_reception_expired"
+        case .failed: return "mac.notification_reception_failed"
+        case .stopped: return "mac.notification_reception_stopped"
+        case .ready: return "mac.notification_reception_ready"
+        }
+    }
+
+    var helpKey: String? {
+        switch self {
+        case .permission: return "mac.notification_access_help"
+        case .expiredWaiting: return "mac.notification_renewal_waiting"
+        case .expiredFailed, .failed: return "mac.notification_observing_only"
+        default: return nil
+        }
+    }
+
+    var indicator: DotStatus {
+        switch self {
+        case .sharingOff, .paused, .stopped: return .paused
+        case .migration, .permission, .onHold, .expired, .expiredFailed, .failed: return .attention
+        case .waitingForObserver, .checking, .preparing, .waitingForDot, .expiredWaiting: return .checking
+        case .ready: return .ready
+        }
+    }
+}
+
 // This prototype reads only Notification Center accessibility elements. It never
 // opens chats or invokes AX actions. Sharing readable notifications is explicitly opt-in.
 final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
     let stateLabel = NSTextField(wrappingLabelWithString: "")
     let connectionLabel = NSTextField(wrappingLabelWithString: "")
     let connectionStatusIcon = NSImageView()
-    let summaryItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+    private(set) weak var statusHelp: NSTextField?
     var tailscaleButton: NSButton!
     let pauseItem = NSMenuItem(title: "", action: #selector(togglePause), keyEquivalent: "")
     let results = NSTextView()
@@ -89,13 +127,12 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
     var detailsVisible = false
     var localize: (String, [String: String]) -> String = { key, parameters in Localization.shared.text(key, language: "en", parameters) }
     func tr(_ key: String, _ parameters: [String: String] = [:]) -> String { localize(key, parameters) }
-    var notificationSummary: String {
-        if relaySuspended { return tr("mac.notifications_paused") }
-        if legacyRunning { return tr("mac.waiting_to_move_notifications") }
-        if paused { return tr("mac.notifications_paused") }
-        if !AXIsProcessTrusted() { return tr("mac.notification_access_needed") }
-        return observer == nil ? tr("mac.checking_notifications") : tr("mac.watching_notifications")
+    var notificationStatus: NotificationStatus {
+        .resolve(suspended: relaySuspended, migrating: legacyRunning, migrationRequested: migrationRequested,
+                 paused: paused, sharing: shareAllNotifications, trusted: AXIsProcessTrusted(), observing: observer != nil,
+                 ledgerHealthy: lineDelivery.ledger.healthy, reception: lineDelivery.reception)
     }
+    var notificationSummary: String { tr(notificationStatus.titleKey) }
     init(project: URL, legacyRunning: Bool, relaySuspended: Bool = false) {
         self.projectURL = project; self.legacyRunning = legacyRunning; self.relaySuspended = relaySuspended
         super.init()
@@ -205,10 +242,11 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         notificationState.orientation = .horizontal; notificationState.alignment = .centerY; notificationState.spacing = 4
         status.addArrangedSubview(notificationState)
         notificationState.widthAnchor.constraint(equalTo: status.widthAnchor, constant: -36).isActive = true
-        let permissionHelp = text(tr("mac.open_accessibility_with_permissions_click_and_add_dot_link_app_from_its"), size: 12, secondary: true)
-        permissionHelp.maximumNumberOfLines = 0; permissionHelp.lineBreakMode = .byWordWrapping; permissionHelp.isSelectable = true
-        status.addArrangedSubview(permissionHelp)
-        permissionHelp.widthAnchor.constraint(equalTo: status.widthAnchor, constant: -36).isActive = true
+        let help = text("", size: 12, secondary: true)
+        help.maximumNumberOfLines = 0; help.lineBreakMode = .byWordWrapping; help.isSelectable = true
+        status.addArrangedSubview(help)
+        help.widthAnchor.constraint(equalTo: status.widthAnchor, constant: -36).isActive = true
+        statusHelp = help
         let controls = NSStackView(); controls.spacing = 10
         if legacyRunning {
             controls.addArrangedSubview(button(tr("mac.move_notifications"), #selector(beginMigration)))
@@ -263,6 +301,7 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
     }
     @objc func refresh() {
         reloadApps(); attach(); updateState()
+        lineDelivery.refreshStatus()
         continueMigration()
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             DispatchQueue.main.async {
@@ -284,40 +323,32 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             "detection": tr(paused ? "mac.notification_paused" : observer == nil ? "mac.notification_waiting" : "mac.notification_watching"),
             "events": String(eventCount), "candidates": String(candidateCount), "tests": String(testCount),
             "registrations": registrations.isEmpty ? tr("mac.notification_none") : registrations.joined(separator: ", ")])
-        var reasons = healthIssues
-        var receptionFailure: String?
-        if shareAllNotifications {
-            if !lineDelivery.ledger.healthy { reasons.append(tr("mac.check_the_notification_ledger_notification_sharing_is_on_hold")) }
-            if !paused && !relaySuspended && observer != nil && AXIsProcessTrusted() && lineDelivery.statusAvailable && lineDelivery.subscriptionReady == false {
-                if !legacyRunning && lineDelivery.receptionState == "needs_attention" {
-                    receptionFailure = tr("mac.notification_reception_failed")
-                }
-                reasons.append(receptionFailure ?? tr(lineDelivery.receptionState == "stopped" ? "mac.notification_reception_stopped" : "mac.connect_dot_to_notification_events"))
-            }
-        }
-        if !paused && !AXIsProcessTrusted() { reasons.append(tr("mac.notification_resume_permission")) }
-        else if !paused && observer == nil { reasons.append(tr("mac.notification_reconnecting")) }
-        if probes.values.contains(where: { $0.forwardingResult.needsAttention }) {
-            reasons.append(tr("mac.notification_forward_unconfirmed"))
-        }
-        currentIcon = !healthChecked ? .checking : !healthReady || !reasons.isEmpty ? .attention : paused ? .paused : .ready
-        connectionLabel.stringValue = receptionFailure ?? (notificationSummary + (migrationRequested && !AXIsProcessTrusted() ? tr("mac.nallow_dot_link_in_system_settings_migration_continues_when_you_return") : ""))
+        let status = notificationStatus
+        let needsAttention = !healthReady || !healthIssues.isEmpty || probes.values.contains { $0.forwardingResult.needsAttention }
+        currentIcon = !healthChecked ? .checking : needsAttention ? .attention : status.indicator
+        displayStatus(status)
+        changed?()
+        stateLabel.stringValue += tr("mac.notification_display_permission", ["permission": permissionText])
+        saveDiagnostics()
+    }
+    func displayStatus(_ status: NotificationStatus) {
+        connectionLabel.stringValue = tr(status.titleKey)
+        statusHelp?.stringValue = status.helpKey.map { tr($0) } ?? ""
+        statusHelp?.isHidden = status.helpKey == nil
         let statusSymbol: String
         let statusColor: NSColor
-        if relaySuspended || paused {
+        switch status.indicator {
+        case .paused:
             statusSymbol = "pause.circle"; statusColor = .secondaryLabelColor
-        } else if legacyRunning || !AXIsProcessTrusted() || receptionFailure != nil {
+        case .attention:
             statusSymbol = "exclamationmark.circle"; statusColor = .systemOrange
-        } else if observer == nil {
+        case .checking:
             statusSymbol = "arrow.triangle.2.circlepath"; statusColor = .secondaryLabelColor
-        } else {
+        case .ready:
             statusSymbol = "checkmark.circle.fill"; statusColor = .systemGreen
         }
         connectionStatusIcon.image = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
         connectionStatusIcon.contentTintColor = statusColor
-        changed?()
-        stateLabel.stringValue += tr("mac.notification_display_permission", ["permission": permissionText])
-        saveDiagnostics()
     }
     func saveDiagnostics() {
         struct Diagnostic: Codable {

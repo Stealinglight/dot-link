@@ -1,5 +1,52 @@
 import Foundation
 
+struct NotificationReception {
+    let subscribed: Bool
+    let state: String?
+    let expired: Bool
+    let activation: String?
+
+    init?(_ response: [String: Any]) {
+        guard let subscribed = response["notificationSubscribed"] as? Bool else { return nil }
+        self.subscribed = subscribed
+        state = response["notificationReception"] as? String
+        expired = response["notificationSubscriptionExpired"] as? Bool == true
+        activation = response["notificationActivation"] as? String
+    }
+}
+
+// The Mac can observe notifications while Dot cannot yet receive them.
+// Use a single state for the menu, the settings summary and its guidance.
+enum NotificationStatus: CaseIterable {
+    case paused, migration, sharingOff, permission, waitingForObserver, onHold
+    case checking, preparing, waitingForDot, expired, expiredWaiting, expiredFailed, failed, stopped, ready
+
+    static func resolve(suspended: Bool, migrating: Bool, migrationRequested: Bool, paused: Bool,
+                        sharing: Bool, trusted: Bool, observing: Bool, ledgerHealthy: Bool,
+                        reception: NotificationReception?) -> Self {
+        if suspended { return .paused }
+        if migrating { return migrationRequested && !trusted ? .permission : .migration }
+        if !sharing { return .sharingOff }
+        if paused { return .paused }
+        if !trusted { return .permission }
+        if !observing { return .waitingForObserver }
+        if !ledgerHealthy { return .onHold }
+        guard let reception else { return .checking }
+        if reception.state == "stopped" { return .stopped }
+        if reception.state == "off" { return .checking }
+        if reception.state == "needs_attention" || reception.activation == "failed" {
+            return reception.expired ? .expiredFailed : .failed
+        }
+        if reception.expired {
+            return reception.activation == "pending" || reception.activation == "accepted" ? .expiredWaiting : .expired
+        }
+        // Older relays report only the subscription flag.
+        if reception.subscribed && (reception.state == nil || reception.state == "ready") { return .ready }
+        if reception.activation == "accepted" { return .waitingForDot }
+        return .preparing
+    }
+}
+
 final class NotificationForwarder {
     struct ExtractionEvent: Codable {
         let at: Double
@@ -45,16 +92,16 @@ final class NotificationForwarder {
             let data = try JSONSerialization.data(withJSONObject: ["version": 1, "id": id, "epoch": epoch, "enabled": enabled, "updatedAt": now * 1000])
             try data.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            if lastSharingWrite?.epoch != epoch { reception = nil }
             lastSharingWrite = (id, epoch, enabled, now)
-        } catch { lastSharingWrite = nil }
+        } catch { lastSharingWrite = nil; reception = nil }
     }
     private var generation = 0
     private var statusTask: URLSessionDataTask?
     private(set) var extractionEvents: [ExtractionEvent] = []
-    private(set) var subscriptionReady: Bool?
-    private(set) var receptionState: String?
-    private(set) var statusAvailable = false
-    private(set) var lastStatusAt: Double?
+    private(set) var reception: NotificationReception?
+    var subscriptionReady: Bool? { reception?.subscribed }
+    var statusAvailable: Bool { reception != nil }
     init(runtime: URL, session: URLSession = .shared, retryDelay: Double = 5, sharingNow: @escaping () -> Double = { Date().timeIntervalSince1970 }, allowed: @escaping () -> Bool, changed: @escaping () -> Void) {
         self.session = session; self.retryDelay = retryDelay; self.sharingNow = sharingNow
         self.runtime = runtime; self.allowed = allowed; self.changed = changed
@@ -166,6 +213,7 @@ final class NotificationForwarder {
     }
     func refreshStatus() {
         guard statusTask == nil else { return }
+        let epoch = lastSharingWrite?.epoch
         let entries = Array(ledger.entries.filter { !["baseline", "excluded", "stopped"].contains($0.stage) }.suffix(100))
         do {
             let req = try request(path: "/api/notifications/status", object: ["ids": entries.map(\.id)])
@@ -175,13 +223,13 @@ final class NotificationForwarder {
                     let http = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard error == nil, http == 200, let data,
                           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                          let subscribed = value["notificationSubscribed"] as? Bool,
+                          let reception = NotificationReception(value),
                           let records = value["notifications"] as? [[String: Any]] else {
-                        self.statusAvailable = false; self.changed(); return
+                        self.reception = nil; self.changed(); return
                     }
-                    self.statusAvailable = true; self.subscriptionReady = subscribed
-                    self.receptionState = value["notificationReception"] as? String
-                    self.lastStatusAt = Date().timeIntervalSince1970
+                    // Earlier delivery receipts are still useful, but the status from
+                    // before a pause or a change in sharing is no longer current.
+                    if let epoch, self.lastSharingWrite?.epoch == epoch { self.reception = reception }
                     for record in records {
                         guard let id = record["id"] as? String, let entry = entries.first(where: { $0.id == id }),
                               let status = record["status"] as? String, status != "unknown" else { continue }
@@ -196,6 +244,6 @@ final class NotificationForwarder {
                 }
             }
             statusTask?.resume()
-        } catch { statusAvailable = false }
+        } catch { reception = nil; changed() }
     }
 }

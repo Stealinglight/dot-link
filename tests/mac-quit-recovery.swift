@@ -165,7 +165,8 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
         let originalLanguage = sut.language, size = sut.window.contentView!.frame.size
         sut.window.setContentSize(NSSize(width: 580, height: size.height))
         sut.showingNotifications = true
-        for state in [NotificationStatus.latestConfirmed, .latestUnconfirmed, .conversationUnavailable] {
+        let choice = controller.sharingIntentID, enabled = controller.shareAllNotifications, paused = controller.paused
+        for state in [NotificationStatus.latestConfirmed, .latestUnconfirmed, .recipientMismatch, .conversationUnavailable] {
             controller.saveDiagnostics(status: state)
             let data = try! Data(contentsOf: controller.diagnosticURL)
             let diagnostic = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -179,14 +180,19 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
             let help = controller.statusHelp!
             let latest: [NotificationStatus] = [.conversationUnavailable, .waitingForNotification, .latestUnconfirmed, .latestConfirmed]
             precondition(latest.allSatisfy { $0.helpKey == nil })
-            precondition(Set((latest + [.expired, .ready]).map { sut.tr($0.titleKey) }).count == 6)
-            for state in NotificationStatus.allCases + [.permission, .expiredFailed, .ready] {
+            precondition(Set((latest + [.expired, .ready, .recipientMismatch]).map { sut.tr($0.titleKey) }).count == 7)
+            let newChoice = sut.tr("mac.notification_recipient_mismatch_help")
+            precondition(!newChoice.isEmpty && !newChoice.hasPrefix("mac."))
+            for state in NotificationStatus.allCases + [.permission, .recipientMismatch, .conversationUnavailable,
+                                                         .recipientMismatch, .stopped, .expiredFailed, .ready] {
                 controller.displayStatus(state)
                 sut.window.contentView!.layoutSubtreeIfNeeded()
                 sut.stack.layoutSubtreeIfNeeded()
                 let title = controller.connectionLabel
                 precondition(title.stringValue == sut.tr(state.titleKey) && !title.stringValue.hasPrefix("mac."))
                 precondition(help.isHidden == (state.helpKey == nil))
+                precondition((help.stringValue == newChoice) == (state == .recipientMismatch))
+                precondition(controller.sharingIntentID == choice && controller.shareAllNotifications == enabled && controller.paused == paused)
                 precondition(help.stringValue.contains("Dot Link.app") == (state == .permission))
                 precondition(help.stringValue.contains("−") == (state == .permission))
                 precondition((state.indicator == .ready) == (state == .ready || state == .latestConfirmed))

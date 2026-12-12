@@ -194,6 +194,8 @@ for (const change of ['sharing off', 'stale heartbeat', 'different conversation'
     assert.deepEqual((await f.tool('get_pending_notifications', source)).notifications, []);
     await assert.rejects(f.relay.inbox.submit(f.item()));
     assert.equal(f.events.length, 1);
+    const off = change === 'sharing off' || change === 'stale heartbeat';
+    assert.equal((await f.tool('get_status')).notificationReception, off ? 'off' : 'recipient_mismatch');
   });
 }
 
@@ -202,6 +204,9 @@ test('only the original app event can resolve a body-free signal when extra fiel
   const {input, source} = await f.notify();
   const lookup = (id: string) => f.tool('get_pending_notifications', {notification_id: id});
   const signal = f.events[0].data.utterance_id;
+  const instructions = (await f.tool('get_pending_utterances')).app_control_guidance;
+  assert.match(instructions, /verified utterance.created event/);
+  assert.match(instructions, /Without a match do nothing/);
   for (const id of [randomUUID(), input.id, source.recipient_receipt]) {
     const missing = await lookup(id);
     assert.deepEqual(missing.notifications, []);
@@ -264,6 +269,26 @@ for (const expired of [false, true]) {
   });
 }
 
+for (const renewLegacy of [false, true]) {
+  test(`the same conversation migrates after 20 renewals ${renewLegacy ? 'with' : 'without'} legacy notification renewals`, async t => {
+    const f = await fixture(t, 'registered');
+    if (renewLegacy) await f.relay.inbox.subscribe(f.direct);
+    else f.expireLegacy();
+    // Roll the original grant out of the 16-entry history before the first upgrade.
+    for (let i = 0; i < 20; i++) {
+      f.advance(12 * 3600_000);
+      await f.relay.bridge.subscribe(f.voice);
+      if (renewLegacy) await f.relay.inbox.subscribe(f.direct);
+    }
+    await f.restart();
+    const {input, source} = await f.notify();
+    assert.equal(f.events.length, 1);
+    assert.equal((await f.tool('get_pending_notifications', source)).notifications[0].notification_id, input.id);
+    await f.tool('set_notification_disposition', {...source, disposition:'silent'});
+    assert.equal((await f.tool('get_status')).notificationConversation, 'confirmed');
+  });
+}
+
 test('a legacy unsubscribe stops notification signals until a new sharing choice', async t => {
   const f = await fixture(t, 'registered');
   await f.restart();
@@ -290,6 +315,7 @@ test('paused sharing or an expired conversation never falls back to the live leg
   await assert.rejects(f.relay.inbox.submit(f.item()));
   f.advance(501);
   assert.equal((await f.tool('get_status')).subscribed, false);
+  assert.equal((await f.tool('get_status')).notificationReception, 'unavailable');
   await assert.rejects(f.relay.inbox.submit(f.item()));
   assert.equal(f.events.length, 1);
   await f.relay.bridge.subscribe(f.voice);
@@ -318,6 +344,7 @@ test('without evidence of the old request, migration stops but a fresh opt-in wo
   await f.restart();
   await assert.rejects(f.relay.inbox.submit(f.item()));
   assert.deepEqual(f.events, []);
+  assert.equal((await f.tool('get_status')).notificationReception, 'recipient_mismatch');
   f.share(false);
   f.share(true, true);
   await f.restart();
@@ -343,4 +370,21 @@ test('a replacement at the same URL after expiry cannot adopt the old sharing re
   await f.restart();
   await assert.rejects(f.relay.inbox.submit(f.item()));
   assert.equal((await f.tool('get_status')).notificationConversation, undefined);
+  assert.equal((await f.tool('get_status')).notificationReception, 'recipient_mismatch');
+});
+
+test('a retained conversation record vetoes a different generation after lease history rolls over', async t => {
+  const f = await fixture(t, 'registered');
+  await f.relay.bridge.submit({text:'Synthetic input', id:randomUUID()}, 'device');
+  f.expireLegacy();
+  await f.relay.bridge.unsubscribe(f.stop(f.voice));
+  await f.relay.bridge.subscribe(f.voice);
+  for (let i = 0; i < 20; i++) {
+    f.advance(12 * 3600_000);
+    await f.relay.bridge.subscribe(f.voice);
+  }
+  await f.restart();
+  assert.equal((await f.tool('get_status')).notificationReception, 'recipient_mismatch');
+  await assert.rejects(f.relay.inbox.submit(f.item()));
+  assert.equal(f.events.filter(e => e.data.source === 'mac_notification').length, 0);
 });

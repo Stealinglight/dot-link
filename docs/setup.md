@@ -223,7 +223,7 @@ In the Mac app, choose **Permissions**, add the installed Dot Link.app under mac
 
 Sharing starts off. When enabled, Dot can read visible sender names, headings and text from new notifications. Some formats are unreadable. Dot Link does not open the source chat or email or reply in the source app.
 
-Leave sharing on during normal updates and restarts. Dot Link checks that the same Dot is connected before sharing. When updating from an earlier version it uses saved evidence to identify that Dot. It stops if the identity cannot be verified. A disconnected Mac may miss notifications. Missed items are not replayed.
+Leave sharing on during normal updates and restarts. Dot Link checks that the same Dot is connected before sharing. When updating from an earlier version it uses saved evidence to identify that Dot. During a temporary outage, leave your settings alone. If the app says it cannot verify that this is the same Dot, sharing is blocked to protect your notifications. Only if you want to share with the currently connected Dot, turn notification sharing off and back on to make a new choice. A disconnected Mac may miss notifications. Missed items are not replayed.
 
 The Mac menu and settings show whether sharing is off, monitoring is paused, access is missing or the connection cannot be verified. When the connection is available, the Mac waits for a new notification. Forwarding one does not confirm Dot handled it. Confirmation for the latest item means Dot read it and chose to announce, defer or stay silent. It does not prove an announcement appeared on your glasses.
 

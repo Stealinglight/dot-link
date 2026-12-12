@@ -11,7 +11,7 @@ struct NotificationReception {
         subscribed = response["notificationSubscribed"] as? Bool
         state = response["notificationReception"] as? String
         guard subscribed != nil || state == "conversation" || state == "unavailable" ||
-                state == "stopped" || state == "off" else { return nil }
+                state == "recipient_mismatch" || state == "stopped" || state == "off" else { return nil }
         expired = response["notificationSubscriptionExpired"] as? Bool == true
         activation = response["notificationActivation"] as? String
         conversation = response["notificationConversation"] as? String
@@ -27,7 +27,7 @@ struct NotificationReception {
 enum NotificationStatus: String, CaseIterable {
     case paused, migration, sharingOff, permission, waitingForObserver, onHold
     case checking, preparing, waitingForDot, expired, expiredWaiting, expiredFailed, failed, stopped, ready
-    case conversationUnavailable, waitingForNotification, latestUnconfirmed, latestConfirmed
+    case recipientMismatch, conversationUnavailable, waitingForNotification, latestUnconfirmed, latestConfirmed
 
     static func resolve(suspended: Bool, migrating: Bool, migrationRequested: Bool, paused: Bool,
                         sharing: Bool, trusted: Bool, observing: Bool, ledgerHealthy: Bool,
@@ -42,6 +42,8 @@ enum NotificationStatus: String, CaseIterable {
         guard let reception else { return .checking }
         if reception.state == "stopped" { return .stopped }
         if reception.state == "off" { return .checking }
+        // Only an explicit mismatch justifies offering a new sharing choice.
+        if reception.state == "recipient_mismatch" { return .recipientMismatch }
         // The legacy subscription can remain active or expire independently.
         if reception.state == "unavailable" { return .conversationUnavailable }
         switch reception.conversation {

@@ -649,6 +649,8 @@
   "mac.notification_observing_only": "Dieser Mac erkennt Mitteilungen, aber neue Mitteilungen erreichen Dot nicht.",
   "mac.notification_reception_ready": "Dot kann neue Mitteilungen empfangen",
   "mac.notification_conversation_unavailable": "Verbindung mit Dot derzeit nicht bestätigt",
+  "mac.notification_recipient_mismatch": "Es lässt sich nicht bestätigen, ob dies derselbe Dot ist",
+  "mac.notification_recipient_mismatch_help": "Schalten Sie die Mitteilungsfreigabe nur dann aus und wieder ein, wenn Sie Mitteilungen mit dem aktuellen Dot teilen möchten.",
   "mac.notification_waiting_for_next": "Warten auf die nächste Mitteilung",
   "mac.notification_latest_unconfirmed": "Keine Bestätigung von Dot für die letzte Mitteilung",
   "mac.notification_latest_confirmed": "Dot hat die letzte Mitteilung geprüft",

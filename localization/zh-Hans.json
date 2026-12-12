@@ -649,6 +649,8 @@
   "mac.notification_observing_only": "这台 Mac 仍在检测通知，但新通知无法发送至 Dot。",
   "mac.notification_reception_ready": "Dot 可以接收新通知",
   "mac.notification_conversation_unavailable": "暂时无法确认与 Dot 的连接",
+  "mac.notification_recipient_mismatch": "无法确认是否为之前的 Dot",
+  "mac.notification_recipient_mismatch_help": "仅当您想与当前的 Dot 共享通知时，才需要先关闭通知共享，再重新开启。",
   "mac.notification_waiting_for_next": "正在等待新通知",
   "mac.notification_latest_unconfirmed": "尚不清楚 Dot 是否已查看最新通知",
   "mac.notification_latest_confirmed": "Dot 已查看最新通知",

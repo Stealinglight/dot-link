@@ -649,6 +649,8 @@
   "mac.notification_observing_only": "このMacでは通知を監視していますが、新しい通知はDotに届いていません。",
   "mac.notification_reception_ready": "Dotは新しい通知を受信できます",
   "mac.notification_conversation_unavailable": "今はDotとの接続を確認できません",
+  "mac.notification_recipient_mismatch": "以前と同じDotか確認できません",
+  "mac.notification_recipient_mismatch_help": "今のDotに通知を共有したい場合だけ、通知の共有を一度オフにしてからオンにしてください。",
   "mac.notification_waiting_for_next": "新しい通知を待っています",
   "mac.notification_latest_unconfirmed": "最新の通知についてDotからの確認はまだありません",
   "mac.notification_latest_confirmed": "Dotが最新の通知を確認しました",

@@ -6,6 +6,7 @@ struct NotificationReception {
     let expired: Bool
     let activation: String?
     private(set) var conversation: String?
+    let latestDecision: String?
 
     init?(_ response: [String: Any]) {
         subscribed = response["notificationSubscribed"] as? Bool
@@ -15,6 +16,7 @@ struct NotificationReception {
         expired = response["notificationSubscriptionExpired"] as? Bool == true
         activation = response["notificationActivation"] as? String
         conversation = response["notificationConversation"] as? String
+        latestDecision = response["notificationLatestDecision"] as? String
     }
 
     mutating func waitForLatest() {
@@ -121,6 +123,15 @@ final class NotificationForwarder {
     private var latestObservedID: String?
     private(set) var handledIDs = Set<String>()
     var latestStage: String? {
+        // Confirmation refers to the relay's latest item, which can differ
+        // from the last observed banner. Older relays get a generic summary.
+        if reception?.conversation == "confirmed" {
+            switch reception?.latestDecision {
+            case "silent": return "dot_silent"
+            case "later": return "dot_deferred"
+            default: return nil
+            }
+        }
         guard let latestObservedID else { return nil }
         return ledger.entries.last { $0.id == latestObservedID }?.stage
     }
@@ -244,11 +255,12 @@ final class NotificationForwarder {
     // A reserved chat handoff might never be claimed. Neither reservation nor
     // the webhook acknowledgement proves Dot read and handled the item.
     private static func handledID(_ record: [String: Any]) -> String? {
-        guard record["dot_read_at"] is String,
-              record["decided_at"] is String || record["announced_at"] is String ||
-              (record["status"] as? String == "chat_handoff" && record["chat_claimed"] as? Bool == true)
-        else { return nil }
-        return record["id"] as? String
+        guard record["dot_read_at"] is String, let id = record["id"] as? String else { return nil }
+        if record["status"] as? String == "chat_handoff" {
+            // A prior deferral does not confirm the subsequent handoff.
+            return record["chat_claimed"] as? Bool == true ? id : nil
+        }
+        return record["decided_at"] is String || record["announced_at"] is String ? id : nil
     }
     func refreshStatus() {
         guard statusTask == nil else { return }
@@ -280,7 +292,7 @@ final class NotificationForwarder {
                               let status = record["status"] as? String, status != "unknown" else { continue }
                         var stage = Self.stage(status)
                         if record["dot_read_at"] is String, stage != "announced" { stage = "dot_read" }
-                        if record["disposition"] as? String == "later" { stage = "dot_deferred" }
+                        if status != "chat_handoff", record["disposition"] as? String == "later" { stage = "dot_deferred" }
                         if record["disposition"] as? String == "silent" { stage = "dot_silent" }
                         if record["client_response_at"] is String { stage = "client_response_sent" }
                         if self.ledger.entry(entry.identity)?.stage != stage { _ = self.ledger.update(identity: entry.identity, stage: stage) }

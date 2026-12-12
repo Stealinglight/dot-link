@@ -341,7 +341,13 @@ export class NotificationInbox {
     if (pending) return 'review_triggering_notification';
   }
 
-  status(): {
+  status() {
+    // Per-item decisions belong to the authenticated Mac status endpoint only.
+    const {notificationLatestDecision: _decision, ...status} = this.receptionStatus();
+    return status;
+  }
+  private receptionStatus(): {
+    notificationLatestDecision?: 'silent' | 'later' | 'handled';
     notificationSubscribed: boolean; notificationCount: number; notificationReception: string;
     notificationConversation?: 'available' | 'unconfirmed' | 'confirmed';
     notificationSubscriptionExpired?: boolean; notificationActivation?: 'pending' | 'accepted' | 'failed';
@@ -353,11 +359,17 @@ export class NotificationInbox {
       const binding = recipient && this.conversationBinding(recipient);
       const last = binding ? this.state.notifications.slice().reverse().find(n =>
         n.conversation === binding && n.sharing_epoch === control?.epoch) : undefined;
-      const confirmed = last?.dot_read_at && (last.decided_at || last.announced_at || this.routing?.find('notification',last.id)?.claimed);
+      // Use the same item for the confirmation and its explanation. A Mac
+      // poll may only know the ID of an older banner, or list IDs out of order.
+      const handoff = last && this.routing?.find('notification', last.id);
+      const decision = !last?.dot_read_at ? undefined
+        : handoff ? (handoff.claimed ? 'handled' : undefined)
+        : last.announced_at ? 'handled' : last.decided_at ? last.disposition : undefined;
       const reception = !control ? 'off' : this.state.activationStoppedFor === control.id ? 'stopped' :
         recipient ? 'conversation' : mismatch ? 'recipient_mismatch' : 'unavailable';
       return {notificationSubscribed:false, notificationCount:this.state.notifications.length, notificationReception:reception,
-        ...(recipient ? {notificationConversation: !last ? 'available' : confirmed ? 'confirmed' : 'unconfirmed'} : {})};
+        ...(decision ? {notificationLatestDecision: decision} : {}),
+        ...(recipient ? {notificationConversation: !last ? 'available' : decision ? 'confirmed' : 'unconfirmed'} : {})};
     }
     const intent = this.sharingIntent(), subscribed = !!this.active();
     const phase = intent && !subscribed && !intent.activationStopped ? this.activationPhase?.() : undefined;
@@ -416,7 +428,7 @@ export class NotificationInbox {
     const notificationLease = subscription || leaseHistory || this.pendingChecks.size ? {
       expiresAt: subscription?.expiresAt, verifying: this.pendingChecks.size, history: leaseHistory ?? [],
     } : undefined;
-    return { ...this.status(), ...(notificationLease ? {notificationLease} : {}), notifications: ids.map(id => {
+    return { ...this.receptionStatus(), ...(notificationLease ? {notificationLease} : {}), notifications: ids.map(id => {
       const n = this.state.notifications.find(item => item.id === id);
       const handoff = n && this.routing?.find('notification', n.id);
       return n ? { id: n.id, status: handoff ? 'chat_handoff' : n.status, received_at: n.received_at,

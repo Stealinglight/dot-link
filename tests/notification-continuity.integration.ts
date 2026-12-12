@@ -260,6 +260,31 @@ test('a conversation signal alone cannot authorize an announcement or silent dec
   assert.equal((await f.tool('get_status')).notificationConversation, 'unconfirmed');
 });
 
+test('local decision follows the latest relay item even when the Mac only asks for the prior silent one', async t => {
+  const f = await fixture(t);
+  const prior = await f.notify();
+  await f.tool('get_pending_notifications', prior.source);
+  await f.tool('set_notification_disposition', {...prior.source, disposition:'silent'});
+  const poll = () => f.relay.inbox.deliveryStatus({ids:[prior.input.id]});
+  assert.equal(poll().notificationLatestDecision, 'silent');
+  assert.ok(!('notificationLatestDecision' in await f.tool('get_status')));
+  const fresh = await f.notify();
+  assert.equal(poll().notificationLatestDecision, undefined);
+  await f.tool('get_pending_notifications', fresh.source);
+  await f.tool('set_notification_disposition', {...fresh.source, disposition:'later'});
+  assert.equal(poll().notificationLatestDecision, 'later');
+  const handoff = await f.tool('announce_notification_to_g2', {...fresh.source, text:'Fixture update'});
+  assert.equal(poll().notificationConversation, 'unconfirmed');
+  assert.equal(poll().notificationLatestDecision, undefined);
+  await f.tool('claim_owner_chat_delivery', {receipt: handoff.receipt});
+  assert.equal(poll().notificationConversation, 'confirmed');
+  assert.equal(poll().notificationLatestDecision, 'handled');
+  assert.deepEqual(poll().notifications.map(n => n.disposition), ['silent']);
+  assert.ok(!JSON.stringify(poll()).includes(fresh.input.id));
+  f.share(false);
+  assert.equal(poll().notificationLatestDecision, undefined);
+});
+
 test('a read conversation notification authorizes one owner chat announcement across restarts', async t => {
   const f = await fixture(t);
   const {input, source} = await f.notify();

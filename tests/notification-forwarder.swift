@@ -5,10 +5,12 @@ final class FixtureProtocol: URLProtocol {
     private static var recordedPosts: [[String: Any]] = []
     private static var failFirst = false
     private static var statusReply: Data?
-    static func confirm(_ records: [[String: Any]]) {
+    static func confirm(_ records: [[String: Any]], decision: String? = nil) {
         lock.lock(); defer { lock.unlock() }
-        statusReply = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": true,
-            "notificationReception": "conversation", "notificationConversation": "confirmed", "notifications": records])
+        var reply: [String: Any] = ["notificationSubscribed": true, "notificationReception": "conversation",
+            "notificationConversation": "confirmed", "notifications": records]
+        reply["notificationLatestDecision"] = decision
+        statusReply = try! JSONSerialization.data(withJSONObject: reply)
     }
     static var posts: [[String: Any]] {
         lock.lock(); defer { lock.unlock() }; return recordedPosts
@@ -254,6 +256,8 @@ check(status(forwarder.reception) == .latestUnconfirmed)
 check(forwarder.latestStage == "dot_read")
 var handoff = record(newestID, decided: false)
 handoff["status"] = "chat_handoff"
+handoff["decided_at"] = "2026-12-12T08:00:02Z"
+handoff["disposition"] = "later"
 FixtureProtocol.confirm([handoff])
 var checkedPending = false
 onChange = { checkedPending = true }
@@ -266,11 +270,20 @@ FixtureProtocol.confirm([handoff])
 wait { forwarder.refreshStatus(); return forwarder.handledIDs.contains(newestID) }
 check(status(forwarder.reception) == .latestConfirmed)
 onChange = {}
-FixtureProtocol.confirm([record(newestID, decided: true)])
+FixtureProtocol.confirm([record(newestID, decided: true)], decision: "silent")
 wait { forwarder.refreshStatus(); return forwarder.ledger.entry(newest)?.stage == "dot_silent" }
 check(status(forwarder.reception) == .latestConfirmed)
 check(forwarder.subscriptionReady == true)
 check(forwarder.latestStage == "dot_silent")
+// A later relay item can be outside the IDs requested by this Mac. Never
+// carry an older silent or deferred explanation onto another confirmation.
+for decision: String? in ["handled", "later", nil] {
+    FixtureProtocol.confirm([record(newestID, decided: true)], decision: decision)
+    wait { forwarder.refreshStatus(); return forwarder.reception?.latestDecision == decision }
+    check(status(forwarder.reception) == .latestConfirmed)
+    check(forwarder.latestStage == (decision == "later" ? "dot_deferred" : nil))
+    check(forwarder.ledger.entry(newest)?.stage == "dot_silent")
+}
 allowed = false; forwarder.syncSharing(id: sharingID)
 check(forwarder.latestStage == nil && forwarder.handledIDs.isEmpty)
 print("\(count) notification selection/retry/cancellation checks passed")

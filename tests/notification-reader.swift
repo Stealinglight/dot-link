@@ -88,8 +88,8 @@ rolling.noteVisible([current, visible])
 check(rolling.reserve(identity: visible.identity!, at: 5000) == nil)
 let next = rolling.reserve(identity: current.identity!, at: 5001)!
 check(rolling.healthy && rolling.entries.count == 4096)
-check(rolling.entry(old[5].identity) == nil)
-for index in 0...4 { check(rolling.entry(old[index].identity)?.id == old[index].id) }
+check(rolling.entry(old[0].identity) == nil)
+for index in 1...5 { check(rolling.entry(old[index].identity)?.id == old[index].id) }
 check(rolling.reserve(identity: previous.identity!, at: 5002) == nil)
 check(rolling.reserve(identity: visible.identity!, at: 5003) == nil)
 let reopened = NotificationDeliveryLedger(url: url)
@@ -97,7 +97,7 @@ reopened.noteVisible([previous, visible])
 check(reopened.healthy && reopened.entries.count == 4096)
 check(reopened.entry(next.identity)?.id == next.id)
 check(reopened.entry(next.identity)?.stage == "send_unconfirmed")
-for index in 0...2 {
+for index in 1...2 {
     check(reopened.entry(old[index].identity)?.stage == "send_unconfirmed")
     check(reopened.reserve(identity: old[index].identity, at: 5004) == nil)
 }
@@ -120,12 +120,29 @@ check(excludedLedger.reserve(identity: current.identity!, at: 6000) != nil)
 check(excludedLedger.entry(excluded[0].identity)?.id == excluded[0].id)
 check(excludedLedger.entry(excluded[100].identity) == nil)
 
-// If there is no safe slot, leave the original file intact and don't send.
+// A prolonged outage must not permanently prevent new deliveries. A
+// scheduled retry can outlive the receipt window, even after a failed POST.
 var busy = full
-for index in busy.indices { busy[index].stage = "send_unconfirmed" }
+for stage in ["send_unconfirmed", "dot_delivery_failed", "relay_received", "posting", "queued", "not_subscribed"] {
+    for index in busy.indices { busy[index].stage = stage }
+    let recovery = try loadFixture(busy)
+    let retry = busy[0]
+    recovery.noteVisible([previous, visible])
+    let accepted = recovery.reserve(identity: current.identity!, at: 6500, active: [retry.identity])
+    check(accepted != nil && recovery.healthy && recovery.entries.count == 4096)
+    check(recovery.entry(retry.identity)?.id == retry.id)
+    check(recovery.entry(busy[1].identity) == nil)
+    check(recovery.entry(previous.identity!) != nil && recovery.entry(visible.identity!) != nil)
+    check(recovery.entry(busy[3996].identity) != nil)
+    let restored = NotificationDeliveryLedger(url: url)
+    check(restored.healthy && restored.entry(current.identity!)?.id == accepted?.id)
+    check(restored.reserve(identity: current.identity!, at: 6501) == nil)
+}
+// If there is no safe slot, leave the original file intact and don't send.
 let blocked = try loadFixture(busy)
+let protected = Set(busy.map { $0.identity })
 let before = try Data(contentsOf: url)
-check(blocked.reserve(identity: current.identity!, at: 7000) == nil)
+check(blocked.reserve(identity: current.identity!, at: 7000, active: protected) == nil)
 check(!blocked.healthy && blocked.entries.count == 4096)
 check((try? Data(contentsOf: url)) == before)
 let oversized = try loadFixture(full + [next])

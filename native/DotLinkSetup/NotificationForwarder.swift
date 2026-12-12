@@ -136,7 +136,7 @@ final class NotificationForwarder {
     func baseline(_ extractions: [NotificationExtraction]) {
         ledger.noteVisible(extractions)
         for value in extractions {
-            if let identity = value.identity { _ = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "baseline") }
+            if let identity = value.identity { _ = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "baseline", active: Set(payloads.keys)) }
         }
     }
     func observe(_ extractions: [NotificationExtraction], selected: Bool) {
@@ -156,7 +156,7 @@ final class NotificationForwarder {
             }
             guard let identity = value.identity else { continue }
             if !selected {
-                let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "excluded") ?? ledger.entry(identity)
+                let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "excluded", active: Set(payloads.keys)) ?? ledger.entry(identity)
                 notificationID = entry?.id; disposition = "excluded"
                 continue
             }
@@ -166,7 +166,7 @@ final class NotificationForwarder {
                 disposition = "duplicate"; notificationID = existing.id; continue
             }
             guard payloads.count < 100 else { disposition = "queue_full"; continue }
-            guard let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970) else { disposition = "ledger_unavailable"; continue }
+            guard let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, active: Set(payloads.keys)) else { disposition = "ledger_unavailable"; continue }
             disposition = "reserved"; notificationID = entry.id
             latestObservedID = entry.id
             reception?.waitForLatest()

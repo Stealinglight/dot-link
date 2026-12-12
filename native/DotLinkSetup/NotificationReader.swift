@@ -143,7 +143,7 @@ final class NotificationDeliveryLedger {
         visibleWindows.append(Set(extractions.compactMap(\.identity)))
         if visibleWindows.count > 20 { visibleWindows.removeFirst() }
     }
-    private func evictionIndex() -> Int? {
+    private func evictionIndex(active: Set<String>) -> Int? {
         var protected = visibleWindows.reduce(into: Set<String>()) { $0.formUnion($1) }
         // Preserve recent duplicates and the full receipt window queried by
         // the forwarder, even if many baseline or excluded items intervened.
@@ -151,16 +151,16 @@ final class NotificationDeliveryLedger {
         protected.formUnion(entries.reversed().lazy.filter {
             !["baseline", "excluded", "stopped"].contains($0.stage)
         }.prefix(100).map(\.identity))
-        // Never rotate out an in-flight request, an uncertain send restored
-        // after restart, or a record without a known outcome.
-        let replaceable: Set<String> = ["baseline", "excluded", "stopped", "dot_notified", "dot_read",
-                                        "announced", "client_response_sent", "dot_deferred", "dot_silent"]
-        return entries.firstIndex { replaceable.contains($0.stage) && !protected.contains($0.identity) }
+        // An unconfirmed send may still have a scheduled retry. Protect
+        // live payloads independently of their last persisted delivery stage.
+        // Older receipts outside these windows cannot be refreshed or retried.
+        protected.formUnion(active)
+        return entries.firstIndex { !protected.contains($0.identity) }
     }
-    func reserve(identity: String, at: Double, stage: String = "queued") -> Entry? {
+    func reserve(identity: String, at: Double, stage: String = "queued", active: @autoclosure () -> Set<String> = []) -> Entry? {
         guard healthy, entry(identity) == nil else { return nil }
         if entries.count == Self.capacity {
-            guard let index = evictionIndex() else { healthy = false; return nil }
+            guard let index = evictionIndex(active: active()) else { healthy = false; return nil }
             entries.remove(at: index)
         }
         let entry = Entry(identity: identity, id: UUID().uuidString.lowercased(), observedAt: at, stage: stage, attempts: 0)

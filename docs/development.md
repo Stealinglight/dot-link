@@ -356,6 +356,17 @@ next item. Test a clean first enable and a restart through the native controls
 as well as the relay. The MCP discovery instructions describe the call order
 for supported receivers. They cannot replace a host's stored task instructions.
 
+Start the upgrade trial on the previous release with working notification
+delivery. Keep the original Dot, saved procedures and enabled sources. Run
+separate trials with the old registration still valid and already expired.
+Send one quiet and one time-sensitive synthetic item while there is no speech.
+Verify each read and decision, and check that only the intended announcement
+appears once. Repeat after restart and beyond the former expiry. Check that
+turning off notification sharing leaves normal questions and other enabled
+sources working. Record a failed read as a failure even when the Mac correctly
+shows the warning. A fresh setup, an edited receiver or a one-time reconnection
+is a separate comparison and cannot pass the unchanged upgrade trial.
+
 ### Review input bounds
 
 Automated review accepts up to 500,000 bytes for a PR diff and separately for

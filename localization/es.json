@@ -651,6 +651,8 @@
   "mac.notification_conversation_unavailable": "No se puede confirmar la conexión con Dot en este momento",
   "mac.notification_recipient_mismatch": "No se puede confirmar si es el mismo Dot de antes",
   "mac.notification_recipient_mismatch_help": "Desactiva y vuelve a activar el uso compartido de notificaciones solo si quieres compartirlas con el Dot actual.",
+  "mac.notification_upgrade_unconfirmed": "Recepción de avisos por Dot sin confirmar tras la actualización",
+  "mac.notification_upgrade_help": "El uso compartido está activado. El estado cambiará cuando Dot lea una notificación nueva y decida si avisarte. También puedes enviar una notificación de prueba.",
   "mac.notification_waiting_for_next": "Esperando la próxima notificación",
   "mac.notification_latest_unconfirmed": "Aún no se ha confirmado la decisión de Dot sobre la última notificación",
   "mac.notification_latest_confirmed": "Dot ha revisado la última notificación",

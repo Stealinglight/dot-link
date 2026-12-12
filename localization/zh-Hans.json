@@ -651,6 +651,8 @@
   "mac.notification_conversation_unavailable": "暂时无法确认与 Dot 的连接",
   "mac.notification_recipient_mismatch": "无法确认是否为之前的 Dot",
   "mac.notification_recipient_mismatch_help": "仅当您想与当前的 Dot 共享通知时，才需要先关闭通知共享，再重新开启。",
+  "mac.notification_upgrade_unconfirmed": "更新后尚未确认 Dot 能否接收通知",
+  "mac.notification_upgrade_help": "共享已开启。Dot 阅读新通知并决定是否提醒你后，状态将更新。你也可以发送测试通知进行确认。",
   "mac.notification_waiting_for_next": "正在等待新通知",
   "mac.notification_latest_unconfirmed": "尚未确认 Dot 对最近一条通知的处理决定",
   "mac.notification_latest_confirmed": "Dot 已查看最新通知",

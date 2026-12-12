@@ -22,14 +22,15 @@ extension NotificationStatus {
         case .ready: return "mac.notification_reception_ready"
         case .recipientMismatch: return "mac.notification_recipient_mismatch"
         case .conversationUnavailable: return "mac.notification_conversation_unavailable"
+        case .upgradeWaiting, .upgradeUnconfirmed: return "mac.notification_upgrade_unconfirmed"
         case .waitingForNotification, .latestUnconfirmed, .latestConfirmed: return "mac.notification_sharing_active"
         }
     }
 
     func latestKey(stage: String?) -> String? {
         switch self {
-        case .waitingForNotification: return "mac.notification_waiting_for_next"
-        case .latestUnconfirmed:
+        case .waitingForNotification, .upgradeWaiting: return "mac.notification_waiting_for_next"
+        case .latestUnconfirmed, .upgradeUnconfirmed:
             return stage == "dot_delivery_failed" ? "mac.notification_latest_failed" : "mac.notification_latest_unconfirmed"
         case .latestConfirmed:
             switch stage {
@@ -45,6 +46,7 @@ extension NotificationStatus {
         switch self {
         case .permission: return "mac.notification_access_help"
         case .recipientMismatch: return "mac.notification_recipient_mismatch_help"
+        case .upgradeWaiting, .upgradeUnconfirmed: return "mac.notification_upgrade_help"
         case .expiredWaiting: return "mac.notification_renewal_waiting"
         case .expiredFailed, .failed: return "mac.notification_observing_only"
         default: return nil
@@ -57,6 +59,7 @@ extension NotificationStatus {
         case .migration, .permission, .onHold, .expired, .expiredFailed, .failed, .recipientMismatch: return .attention
         case .waitingForObserver, .checking, .preparing, .waitingForDot, .expiredWaiting: return .checking
         case .conversationUnavailable, .waitingForNotification, .latestUnconfirmed: return .checking
+        case .upgradeWaiting, .upgradeUnconfirmed: return .attention
         case .ready, .latestConfirmed: return .ready
         }
     }

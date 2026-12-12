@@ -7,6 +7,7 @@ struct NotificationReception {
     let activation: String?
     private(set) var conversation: String?
     let latestDecision: String?
+    let upgradeUnconfirmed: Bool
 
     init?(_ response: [String: Any]) {
         subscribed = response["notificationSubscribed"] as? Bool
@@ -17,6 +18,7 @@ struct NotificationReception {
         activation = response["notificationActivation"] as? String
         conversation = response["notificationConversation"] as? String
         latestDecision = response["notificationLatestDecision"] as? String
+        upgradeUnconfirmed = state == "conversation" && response["notificationUpgradeUnconfirmed"] as? Bool == true
     }
 
     mutating func waitForLatest() {
@@ -30,6 +32,7 @@ enum NotificationStatus: String, CaseIterable {
     case paused, migration, sharingOff, permission, waitingForObserver, onHold
     case checking, preparing, waitingForDot, expired, expiredWaiting, expiredFailed, failed, stopped, ready
     case recipientMismatch, conversationUnavailable, waitingForNotification, latestUnconfirmed, latestConfirmed
+    case upgradeWaiting, upgradeUnconfirmed
 
     static func resolve(suspended: Bool, migrating: Bool, migrationRequested: Bool, paused: Bool,
                         sharing: Bool, trusted: Bool, observing: Bool, ledgerHealthy: Bool,
@@ -51,8 +54,8 @@ enum NotificationStatus: String, CaseIterable {
         if reception.state == "unavailable" { return .conversationUnavailable }
         switch reception.conversation {
         case "unavailable": return .conversationUnavailable
-        case "available": return .waitingForNotification
-        case "unconfirmed": return .latestUnconfirmed
+        case "available": return reception.upgradeUnconfirmed ? .upgradeWaiting : .waitingForNotification
+        case "unconfirmed": return reception.upgradeUnconfirmed ? .upgradeUnconfirmed : .latestUnconfirmed
         case "confirmed": return .latestConfirmed
         default: if reception.state == "conversation" { return .checking }
         }

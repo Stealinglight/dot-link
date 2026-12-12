@@ -342,11 +342,18 @@ export class NotificationInbox {
   }
 
   status() {
-    // Per-item decisions belong to the authenticated Mac status endpoint only.
-    const {notificationLatestDecision: _decision, ...status} = this.receptionStatus();
+    // Decision and upgrade evidence belong to the authenticated Mac only.
+    const {notificationLatestDecision: _decision, notificationUpgradeUnconfirmed: _upgrade, ...status} = this.receptionStatus();
     return status;
   }
+  private decision(item: Item | undefined) {
+    if (!item?.dot_read_at) return;
+    const handoff = this.routing?.find('notification', item.id);
+    if (handoff) return handoff.claimed ? 'handled' as const : undefined;
+    return item.announced_at ? 'handled' as const : item.decided_at ? item.disposition : undefined;
+  }
   private receptionStatus(): {
+    notificationUpgradeUnconfirmed?: boolean;
     notificationLatestDecision?: 'silent' | 'later' | 'handled';
     notificationSubscribed: boolean; notificationCount: number; notificationReception: string;
     notificationConversation?: 'available' | 'unconfirmed' | 'confirmed';
@@ -361,13 +368,16 @@ export class NotificationInbox {
         n.conversation === binding && n.sharing_epoch === control?.epoch) : undefined;
       // Use the same item for the confirmation and its explanation. A Mac
       // poll may only know the ID of an older banner, or list IDs out of order.
-      const handoff = last && this.routing?.find('notification', last.id);
-      const decision = !last?.dot_read_at ? undefined
-        : handoff ? (handoff.claimed ? 'handled' : undefined)
-        : last.announced_at ? 'handled' : last.decided_at ? last.disposition : undefined;
+      const decision = this.decision(last);
+      // A saved destination proves identity only. Until the same Dot handles
+      // a conversation item, make the upgrade gap visible even before the
+      // first banner. Earlier intervals can prove support, never a new delivery.
+      const upgradeUnconfirmed = binding && control && this.state.subscription?.sharingChoice === control.id &&
+        !decision && !this.state.notifications.some(n => n.conversation === binding && this.decision(n));
       const reception = !control ? 'off' : this.state.activationStoppedFor === control.id ? 'stopped' :
         recipient ? 'conversation' : mismatch ? 'recipient_mismatch' : 'unavailable';
       return {notificationSubscribed:false, notificationCount:this.state.notifications.length, notificationReception:reception,
+        ...(upgradeUnconfirmed ? {notificationUpgradeUnconfirmed:true} : {}),
         ...(decision ? {notificationLatestDecision: decision} : {}),
         ...(recipient ? {notificationConversation: !last ? 'available' : decision ? 'confirmed' : 'unconfirmed'} : {})};
     }

@@ -116,6 +116,22 @@ check(status(ready, ledgerHealthy: false) == .onHold)
 check(status(ready, paused: true) == .paused)
 check(status(ready, trusted: false) == .permission)
 check(status(NotificationReception(["notificationSubscribed": true, "notificationReception": "off"])) == .checking)
+for subscribed in [true, false] {
+    var upgrade: [String: Any] = ["notificationReception": "conversation", "notificationSubscribed": subscribed,
+                                  "notificationUpgradeUnconfirmed": true, "notificationConversation": "available"]
+    check(status(NotificationReception(upgrade)) == .upgradeWaiting)
+    upgrade["notificationConversation"] = "unconfirmed"
+    check(status(NotificationReception(upgrade)) == .upgradeUnconfirmed)
+    check(status(NotificationReception(upgrade), paused: true) == .paused)
+    check(status(NotificationReception(upgrade), sharing: false) == .sharingOff)
+    check(status(NotificationReception(upgrade), trusted: false) == .permission)
+    upgrade["notificationReception"] = "stopped"
+    check(status(NotificationReception(upgrade)) == .stopped)
+    upgrade["notificationReception"] = "recipient_mismatch"
+    check(status(NotificationReception(upgrade)) == .recipientMismatch)
+    upgrade["notificationReception"] = "unavailable"
+    check(status(NotificationReception(upgrade)) == .conversationUnavailable)
+}
 func remote(_ state: String, expired: Bool = false, activation: String? = nil, conversation: String? = nil) -> NotificationStatus {
     var value: [String: Any] = ["notificationSubscribed": false, "notificationReception": state,
                                 "notificationSubscriptionExpired": expired]

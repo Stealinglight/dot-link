@@ -651,6 +651,8 @@
   "mac.notification_conversation_unavailable": "今はDotとの接続を確認できません",
   "mac.notification_recipient_mismatch": "以前と同じDotか確認できません",
   "mac.notification_recipient_mismatch_help": "今のDotに通知を共有したい場合だけ、通知の共有を一度オフにしてからオンにしてください。",
+  "mac.notification_upgrade_unconfirmed": "更新後のDotの通知受信は未確認です",
+  "mac.notification_upgrade_help": "共有はオンです。Dotが新着通知を読み、知らせるかどうかを判断すると表示が変わります。テスト通知でも確認できます。",
   "mac.notification_waiting_for_next": "新しい通知を待っています",
   "mac.notification_latest_unconfirmed": "直近の通知について、Dotの判断はまだ確認できません",
   "mac.notification_latest_confirmed": "Dotが最新の通知を確認しました",

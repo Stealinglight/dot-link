@@ -651,6 +651,8 @@
   "mac.notification_conversation_unavailable": "Verbindung mit Dot derzeit nicht bestätigt",
   "mac.notification_recipient_mismatch": "Es lässt sich nicht bestätigen, ob dies derselbe Dot ist",
   "mac.notification_recipient_mismatch_help": "Schalten Sie die Mitteilungsfreigabe nur dann aus und wieder ein, wenn Sie Mitteilungen mit dem aktuellen Dot teilen möchten.",
+  "mac.notification_upgrade_unconfirmed": "Benachrichtigungsempfang durch Dot nach dem Update unbestätigt",
+  "mac.notification_upgrade_help": "Die Freigabe ist aktiviert. Der Status ändert sich, sobald Dot eine neue Mitteilung gelesen und entschieden hat, ob du informiert werden sollst. Du kannst auch eine Testmitteilung senden.",
   "mac.notification_waiting_for_next": "Warten auf die nächste Mitteilung",
   "mac.notification_latest_unconfirmed": "Dots Entscheidung zur letzten Mitteilung steht noch aus",
   "mac.notification_latest_confirmed": "Dot hat die letzte Mitteilung geprüft",

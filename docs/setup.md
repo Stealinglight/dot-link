@@ -221,7 +221,9 @@ If Dot chooses to tell you about a shared notification, it uses the same G2 or D
 
 In the Mac app, turn on **Share all Mac notifications with Dot**. If **Accessibility access needed** appears, choose **Permissions** and enable Dot Link under macOS **Accessibility**. Add the installed Dot Link.app if it is missing. New installations start monitoring when you enable sharing and access is available. If you previously paused notifications, **Start notifications** resumes them. Dot Link uses your existing connection to Dot. You can tell Dot which notifications you want to hear about. There is no separate notification task to set up or renew.
 
-**Known limitation for existing connections.** Some saved instructions tell Dot to finish when there are no unanswered questions. Dot can receive a notification signal and stop before reading the item. The Mac then shows the latest notification as unconfirmed. Updating the Mac app does not rewrite those instructions. Leave working Accessibility access in place.
+**Known limitation for existing connections.** Some saved instructions tell Dot to finish when there are no unanswered questions. Dot can receive a signal and stop before reading the notification, even if notifications worked before the update. Updating the Mac app does not rewrite those instructions. Leave working Accessibility access in place.
+
+When the Mac recognizes a previous notification registration but cannot confirm that the same Dot has handled a notification through the conversation, it shows an **unconfirmed** update status. Sharing stays on. A new item or a shared test notification lets the Mac check this automatically. Only a read followed by a decision clears the warning. The latest item has its own status, so an earlier decision cannot confirm a new notification.
 
 Sharing starts off. When enabled, Dot can read visible sender names, headings and text from new notifications. Some formats are unreadable. Dot Link does not open the source chat or email or reply in the source app.
 

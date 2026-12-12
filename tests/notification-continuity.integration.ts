@@ -9,10 +9,11 @@ import {Bridge} from '../server/bridge.ts';
 import {DeliveryRouting} from '../server/delivery-routing.ts';
 import {G2DeliveryAvailability} from '../server/g2-availability.ts';
 import {rpc} from '../server/http.ts';
+import {LocationContext} from '../server/location.ts';
 import {NotificationInbox} from '../server/notifications.ts';
 import {WebhookSender} from '../server/webhook.ts';
 
-async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') {
+async function fixture(t: TestContext, scenario?: 'registered' | 'missing proof' | 'with location') {
   const root = mkdtempSync(join(tmpdir(), 'notification-continuity-'));
   let time = Date.now();
   const now = () => time;
@@ -40,13 +41,15 @@ async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') 
     const routing = new DeliveryRouting(join(root, 'routing.json'), mac, owner => owner === 'device');
     const bridge = new Bridge(join(root, 'bridge.json'), sender, hosts, undefined, {now, routing});
     const inbox = new NotificationInbox(join(root, 'notifications.json'), sender, hosts, now, routing);
-    return {bridge, inbox, close() { inbox.close(); bridge.close(); mac.close(); }};
+    const locations = scenario === 'with location' ? new LocationContext(join(root, 'location.json'), sender, hosts,
+      (input, guard, context) => bridge.sendMessage(input, guard, context), now) : undefined;
+    return {bridge, inbox, locations, close() { locations?.close(); inbox.close(); bridge.close(); mac.close(); }};
   }
   let relay: ReturnType<typeof start>;
   t.after(() => { relay?.close(); rmSync(root, {recursive: true, force: true}); });
   relay = start();
   const request = (method: string, params: object = {}) =>
-    rpc(relay.bridge, {jsonrpc: '2.0', id: 1, method, params}, relay.inbox) as Promise<any>;
+    rpc(relay.bridge, {jsonrpc: '2.0', id: 1, method, params}, relay.inbox, relay.locations) as Promise<any>;
   const call = (name: string, args: object) => request('tools/call', {name, arguments: args});
   async function tool(name: string, args: object = {}) {
     const response = await call(name, args);
@@ -64,9 +67,9 @@ async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') 
           reminder:{id:randomUUID(), createdAt:new Date(now() + 120_000).toISOString()}}
       : {...record, attempts:1, nextAttempt:now(), delivery:'complete'}), {mode: 0o600});
   }
-  if (legacy) {
+  if (scenario === 'registered' || scenario === 'missing proof') {
     // Reproduce a pre-upgrade relay with a separate receiver and no conversation binding.
-    if (legacy === 'registered') legacyRequest(false);
+    if (scenario === 'registered') legacyRequest(false);
     time += 100;
     await relay.inbox.subscribe({...direct, ttlMs: 1000});
   } else relay.inbox.connectConversation(relay.bridge);
@@ -95,7 +98,7 @@ async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') 
     return {input, source: {notification_id: input.id, recipient_receipt: receipt}};
   }
   const stop = (sub: typeof voice) => ({name:sub.name, arguments:sub.arguments, delivery: {mode:'webhook', url:sub.delivery.url}});
-  return {request, call, tool, notify, events, item, share, voice, direct, subscription, stop, get relay() { return relay; },
+  return {request, call, tool, notify, events, item, share, voice, direct, subscription, stop, now, get relay() { return relay; },
     async upgradeWithoutChoice() {
       relay.close();
       const file = join(root, 'notifications.json');
@@ -162,6 +165,7 @@ test('a native restart preserves the sharing choice but fences old items and con
 
 test('first enable uses just the existing conversation while the owner is silent', async t => {
   const f = await fixture(t);
+  assert.equal(f.relay.inbox.deliveryStatus({ids:[]}).notificationUpgradeUnconfirmed, undefined);
   assert.deepEqual(f.events, []);
   const {events} = (await f.request('events/list')).result;
   assert.deepEqual(events.map((event: {name: string}) => event.name), ['utterance.created']);
@@ -190,6 +194,51 @@ test('first enable uses just the existing conversation while the owner is silent
   assert.deepEqual((await f.tool('get_pending_utterances')).utterances, []);
   assert.deepEqual(f.relay.bridge.history(), []);
   assert.deepEqual(f.relay.inbox.history(), []);
+});
+
+test('switching notifications off and back on preserves voice and location delivery across restart', async t => {
+  const f = await fixture(t, 'with location');
+  const location = f.subscription('location.updated', 'location');
+  assert.ok((await f.request('events/subscribe', location)).result.id);
+  const recipient = f.relay.bridge.notificationAudience();
+  assert.ok(recipient);
+  const sharing_id = randomUUID();
+  const phoneHeartbeat = () => f.relay.locations!.control({sharing_id, enabled:true}, 'device');
+  phoneHeartbeat();
+  const previous = await f.notify();
+  f.share(false);
+  const checkDelivery = async (sequence: number, reception: string) => {
+    const state = await f.tool('get_status');
+    assert.equal(state.notificationReception, reception);
+    assert.equal(state.notificationSubscribed, false);
+    assert.equal(state.subscribed, true);
+    assert.equal(state.locationSubscribed, true);
+    assert.equal(state.locationSharing, true);
+    assert.equal(f.relay.bridge.notificationAudience(), recipient);
+    const id = randomUUID(), before = f.events.length;
+    await f.relay.bridge.submit({id, text:'Synthetic question'}, 'device');
+    assert.equal(f.events[before].data.utterance_id, id);
+    assert.ok((await f.tool('get_pending_utterances')).utterances.some((u: {utterance_id: string}) => u.utterance_id === id));
+    const fix = {latitude:10 + sequence / 1000, longitude:20, accuracy:5, measured_at:new Date(f.now()).toISOString()};
+    f.relay.locations!.update({sharing_id, sequence, fix}, 'device');
+    await setImmediate();
+    assert.deepEqual(f.events.slice(before).map(e => [e.name, e.url]), [
+      [f.voice.name, f.voice.delivery.url], [location.name, location.delivery.url],
+    ]);
+    assert.equal((await f.tool('get_location_context')).context.latitude, fix.latitude);
+  };
+  await assert.rejects(f.relay.inbox.submit(f.item()));
+  assert.deepEqual((await f.tool('get_pending_notifications', previous.source)).notifications, []);
+  await checkDelivery(1, 'off');
+  await f.restart();
+  assert.equal((await f.tool('get_status')).notificationReception, 'off');
+  // The phone resumes its own lease. Neither event subscription is renewed.
+  phoneHeartbeat();
+  f.share(true, true);
+  await checkDelivery(2, 'conversation');
+  const fresh = await f.notify();
+  assert.equal((await f.tool('get_pending_notifications', fresh.source)).notifications.length, 1);
+  assert.equal(f.events.length, 6);
 });
 
 test('a speech-only receiver exiting on an app action stays unconfirmed after expiry and restart', async t => {
@@ -405,6 +454,63 @@ test('a different conversation needs a fresh sharing choice and cannot read earl
   assert.deepEqual((await f.tool('get_pending_notifications', source)).notifications, []);
   await f.notify(replacement);
   assert.equal(f.events.length, 2);
+});
+
+for (const expired of [false, true]) {
+  test(`unchanged speech-only receiver stays visibly unverified with an ${expired ? 'expired' : 'active'} old registration`, async t => {
+    const f = await fixture(t, 'registered');
+    const before = f.item();
+    await f.relay.inbox.submit(before);
+    const legacy = {notification_id:before.id, recipient_receipt:f.events[0].data.recipient_receipt};
+    assert.equal((await f.tool('get_pending_notifications', legacy)).notifications.length, 1);
+    await f.tool('set_notification_disposition', {...legacy, disposition:'silent'});
+    if (expired) f.expireLegacy();
+    const local = () => f.relay.inbox.deliveryStatus({ids:[]});
+    for (let i=0; i<2; i++) {
+      f.share(false);
+      await f.restart();
+      assert.equal(local().notificationUpgradeUnconfirmed, undefined);
+      f.share();
+      assert.equal(local().notificationConversation, 'available');
+      assert.equal(local().notificationUpgradeUnconfirmed, true);
+      assert.ok(!('notificationUpgradeUnconfirmed' in await f.tool('get_status')));
+      const {input} = await f.notify();
+      // Reproduce the unchanged exit on no speech. No notification tool is
+      // called on its behalf, even though a dedicated receiver worked before.
+      const {utterances} = await f.tool('get_pending_utterances');
+      assert.ok(utterances.every((u:any) => !u.utterance_id));
+      const poll = f.relay.inbox.deliveryStatus({ids:[input.id]});
+      assert.equal(poll.notifications[0].status, 'accepted');
+      assert.equal(poll.notifications[0].dot_read_at, undefined);
+      assert.equal(poll.notificationLatestDecision, undefined);
+      assert.equal(poll.notificationUpgradeUnconfirmed, true);
+      assert.equal(poll.notificationConversation, 'unconfirmed');
+    }
+    assert.deepEqual(f.events.map(e => e.name), ['notification.created', 'utterance.created', 'utterance.created']);
+  });
+}
+
+test('a conversation decision clears the upgrade warning without confirming a later item', async t => {
+  const f = await fixture(t, 'registered');
+  await f.restart();
+  const local = () => f.relay.inbox.deliveryStatus({ids:[]});
+  const {source} = await f.notify();
+  await f.tool('get_pending_notifications', source);
+  assert.equal(local().notificationUpgradeUnconfirmed, true);
+  const handoff = await f.tool('announce_notification_to_g2', {...source, text:'Example'});
+  assert.equal(local().notificationUpgradeUnconfirmed, true);
+  await f.tool('claim_owner_chat_delivery', {receipt:handoff.receipt});
+  assert.equal(local().notificationUpgradeUnconfirmed, undefined);
+  assert.equal(local().notificationLatestDecision, 'handled');
+  f.share(false);
+  f.advance(1001);
+  await f.restart();
+  assert.equal(local().notificationConversation, 'available');
+  assert.equal(local().notificationUpgradeUnconfirmed, undefined);
+  await f.notify();
+  assert.equal(local().notificationConversation, 'unconfirmed');
+  assert.equal(local().notificationLatestDecision, undefined);
+  assert.equal(local().notificationUpgradeUnconfirmed, undefined);
 });
 
 for (const expired of [false, true]) {

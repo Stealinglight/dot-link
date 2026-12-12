@@ -227,6 +227,14 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
             precondition(controller.connectionLabel.stringValue == controller.notificationSummary)
             let help = controller.statusHelp!
             let latest: [NotificationStatus] = [.waitingForNotification, .latestUnconfirmed, .latestConfirmed]
+            let upgrading: [NotificationStatus] = [.upgradeWaiting, .upgradeUnconfirmed]
+            for state in upgrading {
+                precondition(state.titleKey == "mac.notification_upgrade_unconfirmed" && state.indicator == .attention)
+                precondition(state.helpKey == "mac.notification_upgrade_help" && !sut.tr(state.helpKey!).hasPrefix("mac."))
+            }
+            precondition(NotificationStatus.upgradeWaiting.latestKey(stage:nil) == "mac.notification_waiting_for_next")
+            precondition(NotificationStatus.upgradeUnconfirmed.latestKey(stage:nil) == "mac.notification_latest_unconfirmed")
+            precondition(NotificationStatus.upgradeUnconfirmed.latestKey(stage:"dot_delivery_failed") == "mac.notification_latest_failed")
             precondition(latest.allSatisfy { $0.helpKey == nil })
             precondition(Set(latest.map { sut.tr($0.titleKey) }) == [sut.tr("mac.notification_sharing_active")])
             precondition(Set(latest.map { sut.tr($0.latestKey(stage: nil)!) }).count == 3)
@@ -253,7 +261,7 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
                 precondition(title.stringValue == sut.tr(state.titleKey) && !title.stringValue.hasPrefix("mac."))
                 precondition(controller.permissionButton?.isHidden == (state != .permission))
                 let secondary = controller.latestLabel!
-                precondition(secondary.isHidden == !latest.contains(state))
+                precondition(secondary.isHidden == !(latest + upgrading).contains(state))
                 precondition(secondary.stringValue == (state.latestKey(stage: nil).map { sut.tr($0) } ?? ""))
                 precondition(help.isHidden == (state.helpKey == nil))
                 precondition((help.stringValue == newChoice) == (state == .recipientMismatch))

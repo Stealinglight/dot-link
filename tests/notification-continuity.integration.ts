@@ -87,11 +87,10 @@ async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') 
     assert.notEqual(input.id, event.data.utterance_id);
     assert.match(receipt, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
     assert.notEqual(receipt, input.id);
-    assert.match(event.data.text, /get_pending_notifications/);
-    assert.ok(!event.data.text.includes(input.id));
-    assert.match(event.data.text, /recipient_receipt/);
-    assert.match(event.data.text, /app_control/);
-    assert.ok(!event.data.text.includes(receipt));
+    assert.equal(event.data.text, '[Dot Link app control] Mac notification');
+    assert.deepEqual(Object.keys(event.data).sort(), [
+      'notification_id', 'recipient_receipt', 'session_id', 'source', 'text', 'utterance_id',
+    ]);
     assert.doesNotMatch(JSON.stringify(event), /Fixture Mail|Private heading|Private content/);
     return {input, source: {notification_id: input.id, recipient_receipt: receipt}};
   }
@@ -153,6 +152,26 @@ test('first enable uses just the existing conversation while the owner is silent
   assert.deepEqual((await f.tool('get_pending_utterances')).utterances, []);
   assert.deepEqual(f.relay.bridge.history(), []);
   assert.deepEqual(f.relay.inbox.history(), []);
+});
+
+test('a speech-only receiver exiting on an app action stays unconfirmed after expiry and restart', async t => {
+  const f = await fixture(t);
+  const {input} = await f.notify();
+  // This receiver only checks for speech. Seeing an action is not a decision.
+  const {utterances} = await f.tool('get_pending_utterances');
+  assert.deepEqual(utterances, [{source:'mac_notification_control', action:'review_triggering_notification'}]);
+  assert.equal((await f.tool('get_status')).notificationConversation, 'unconfirmed');
+  f.advance(5 * 60_000);
+  await f.restart();
+  assert.deepEqual((await f.tool('get_pending_utterances')).utterances, []);
+  assert.equal((await f.tool('get_status')).notificationConversation, 'unconfirmed');
+  const item = f.relay.inbox.deliveryStatus({ids:[input.id]}).notifications[0];
+  assert.equal(item.status, 'accepted');
+  assert.equal(item.dot_read_at, undefined);
+  assert.equal(item.decided_at, undefined);
+  assert.equal(item.announced_at, undefined);
+  assert.equal(f.events.length, 1);
+  assert.deepEqual(f.relay.bridge.history(), []);
 });
 
 test('an idle conversation can process a verified app action before exiting on no speech', async t => {

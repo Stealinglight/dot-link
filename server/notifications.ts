@@ -170,9 +170,17 @@ export class NotificationInbox {
   // Only upgrades need proof of the *previous* destination. Never send a new
   // registration request to obtain it. Older relays kept at most 16 lease events.
   private matchesLegacyShare(bridge: Bridge, choice: string): boolean {
-    const old = this.state.subscription;
+    let old = this.state.subscription;
     if (!old || (old.sharingChoice && old.sharingChoice !== choice)) return true;
-    if (!old.receipt || !old.sharingChoice) return false;
+    // The native heartbeat may arrive after the bridge. Remember the original
+    // choice before checking proof, so a later explicit opt-in can recover.
+    // This alone never authorizes delivery.
+    if (!old.sharingChoice) {
+      old = {...old, sharingChoice: choice};
+      try { this.save(false, {...this.state, subscription:old}); }
+      catch { return false; }
+    }
+    if (!old.receipt) return false;
     try {
       const path = join(dirname(this.path), 'notification-sharing-activation.json');
       const request = activationRecordSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
@@ -484,9 +492,9 @@ export class NotificationInbox {
         if (JSON.stringify(original) !== JSON.stringify(p)) throw new Error('Notification ID conflicts');
         return { notification_id: existing.id, status: existing.status };
       }
-      // Explicit native diagnostic probes are a separate existing owner action,
-      // including legacy migration with ordinary sharing disabled. They never
-      // create a sharing intent or activate reception by themselves.
+      // Native diagnostic probes may omit the epoch. The conversation route
+      // still requires active sharing and the verified recipient below. Only the
+      // legacy standalone transport allowed a probe while sharing was off.
       const diagnostic = p.source_verification === 'synthetic-test-marker' && p.source_app === 'Dot Notification Lab' && /^DOT-LAB-[A-F0-9]{8}$/.test(p.title);
       const control = this.sharingControl();
       if (this.state.sharingManaged && (!control || control.epoch !== sharingID) && !diagnostic) {

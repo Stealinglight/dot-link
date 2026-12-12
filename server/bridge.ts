@@ -433,11 +433,15 @@ export class Bridge {
     if (this.closed || !sub?.recipient) return;
     if (at !== undefined) {
       const history = this.state.leaseHistory ?? [];
-      // A full window of renewals can postdate a long-running share. Its first
-      // successful renewal is continuity evidence, never a new grant. Neither
-      // failures alone nor a creation after the original share qualify.
+      // A full window of renewals can hide a stop and re-registration at
+      // the same URL. Only a record from this recipient generation at or
+      // before the grant can bridge a gap in the retained lease history.
       const first = history.find(e => e.kind !== 'renewal_failed');
-      let covered = history.length === LEASE_HISTORY_LIMIT && first?.kind === 'renewed' && first.at > at;
+      let covered = history.length === LEASE_HISTORY_LIMIT && first?.kind === 'renewed' && first.at > at && (
+        this.state.messages.some(m => m.recipient === sub.recipient && Date.parse(m.createdAt) <= at) ||
+        this.state.outbound.some(m => m.device_owner && Date.parse(m.createdAt) <= at &&
+          m.audience === JSON.stringify([sub.recipient, m.device_owner]))
+      );
       for (const event of history) {
         if (event.kind === 'renewal_failed') continue;
         if (event.kind !== 'renewed') covered = false;

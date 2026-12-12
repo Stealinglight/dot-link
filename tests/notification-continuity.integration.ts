@@ -1,7 +1,7 @@
 import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, randomBytes, randomUUID} from 'node:crypto';
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setImmediate} from 'node:timers/promises';
@@ -54,6 +54,7 @@ async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') 
     return response.result.structuredContent;
   }
   await relay.bridge.subscribe(voice);
+  time += 10;
   share();
   function legacyRequest(exhausted: boolean) {
     const key = createHash('sha256').update(JSON.stringify(['notification-input-v1', id, relay.bridge.inputDestination()!.id])).digest('hex');
@@ -96,6 +97,27 @@ async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') 
   }
   const stop = (sub: typeof voice) => ({name:sub.name, arguments:sub.arguments, delivery: {mode:'webhook', url:sub.delivery.url}});
   return {request, call, tool, notify, events, item, share, voice, direct, subscription, stop, get relay() { return relay; },
+    async upgradeWithoutChoice() {
+      relay.close();
+      const file = join(root, 'notifications.json');
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      delete saved.subscription.sharingChoice;
+      writeFileSync(file, JSON.stringify(saved));
+      share(false);
+      relay = start();
+      relay.inbox.connectConversation(relay.bridge);
+    },
+    earlierActivity(outbound: boolean) {
+      const file = join(root, 'bridge.json');
+      relay.close();
+      const saved = JSON.parse(readFileSync(file, 'utf8'));
+      const recipient = saved.subscription.recipient, createdAt = new Date(now() - 101).toISOString();
+      if (outbound) saved.outbound = [{message_id:randomUUID(), createdAt, text:'Test', device_owner:'device',
+        audience:JSON.stringify([recipient, 'device'])}];
+      else saved.messages = [{id:randomUUID(), createdAt, text:'Test', recipient, status:'accepted'}];
+      writeFileSync(file, JSON.stringify(saved));
+      relay = start();
+    },
     advance(ms: number, heartbeat = true) { time += ms; if (heartbeat) share(); },
     expireLegacy() { time += 1001; legacyRequest(true); time += 240_001; share(); },
     async restart() { relay.close(); relay = start(); relay.inbox.connectConversation(relay.bridge); await setImmediate(); }};
@@ -272,6 +294,7 @@ for (const expired of [false, true]) {
 for (const renewLegacy of [false, true]) {
   test(`the same conversation migrates after 20 renewals ${renewLegacy ? 'with' : 'without'} legacy notification renewals`, async t => {
     const f = await fixture(t, 'registered');
+    f.earlierActivity(renewLegacy);
     if (renewLegacy) await f.relay.inbox.subscribe(f.direct);
     else f.expireLegacy();
     // Roll the original grant out of the 16-entry history before the first upgrade.
@@ -351,6 +374,27 @@ test('without evidence of the old request, migration stops but a fresh opt-in wo
   await f.notify();
 });
 
+test('an unbound old registration seen before the native heartbeat cannot trap a new opt-in', async t => {
+  const f = await fixture(t, 'missing proof');
+  await f.upgradeWithoutChoice();
+  f.share();
+  assert.equal((await f.tool('get_status')).notificationReception, 'recipient_mismatch');
+  await assert.rejects(f.relay.inbox.submit(f.item()));
+  f.share(false);
+  f.share(true, true);
+  await f.notify();
+  await f.restart();
+  await f.notify();
+});
+
+test('a diagnostic marker cannot enable sharing or reach a stopped conversation', async t => {
+  const f = await fixture(t);
+  f.share(false);
+  const item = {...f.item(), source_verification:'synthetic-test-marker', source_app:'Dot Notification Lab', title:'DOT-LAB-12345678'};
+  await assert.rejects(f.relay.inbox.submit(item));
+  assert.equal(f.events.length, 0);
+});
+
 test('a late legacy unsubscribe cannot stop a new opt-in that survived restart', async t => {
   const f = await fixture(t, 'registered');
   await f.restart();
@@ -371,6 +415,22 @@ test('a replacement at the same URL after expiry cannot adopt the old sharing re
   await assert.rejects(f.relay.inbox.submit(f.item()));
   assert.equal((await f.tool('get_status')).notificationConversation, undefined);
   assert.equal((await f.tool('get_status')).notificationReception, 'recipient_mismatch');
+});
+
+test('after history rotation a re-created URL cannot inherit sharing even without a prior message', async t => {
+  const f = await fixture(t, 'registered');
+  f.expireLegacy();
+  await f.relay.bridge.unsubscribe(f.stop(f.voice));
+  await f.relay.bridge.subscribe(f.voice);
+  await f.relay.bridge.submit({text:'Later activity', id:randomUUID()}, 'device');
+  for (let i = 0; i < 20; i++) {
+    f.advance(12 * 3600_000);
+    await f.relay.bridge.subscribe(f.voice);
+  }
+  await f.restart();
+  assert.equal((await f.tool('get_status')).notificationReception, 'recipient_mismatch');
+  await assert.rejects(f.relay.inbox.submit(f.item()));
+  assert.equal(f.events.filter(e => e.data.source === 'mac_notification').length, 0);
 });
 
 test('a retained conversation record vetoes a different generation after lease history rolls over', async t => {

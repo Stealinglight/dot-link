@@ -128,12 +128,6 @@ export class NotificationInbox {
     if (!activeOnly) return value;
     const now = this.now();
     if (!value.enabled || value.updatedAt > now + 5_000 || value.updatedAt + 30_000 <= now) return undefined;
-    // Bind a legacy or still-live receiver on first use. A new share can
-    // deliver and expire before the next periodic heartbeat check.
-    const saved = this.state.subscription;
-    if (saved && (!saved.sharingChoice || (saved.expiresAt > now && saved.sharingChoice !== value.id))) {
-      this.save(false, {...this.state, subscription: {...saved, sharingChoice: value.id}});
-    }
     return value;
   }
   sharingIntent() {
@@ -157,6 +151,11 @@ export class NotificationInbox {
   private refreshSharing() {
     if (this.rotation && this.rotation.until <= this.now()) this.rotation = undefined;
     const intent = this.sharingIntent();
+    const saved = this.state.subscription;
+    if (intent && saved && (!saved.sharingChoice || (intent.subscribed && saved.sharingChoice !== intent.id))) {
+      try { this.save(false, {...this.state, subscription: {...saved, sharingChoice: intent.id}}); }
+      catch { /* Retry on the next heartbeat. Admission must independently persist the binding. */ }
+    }
     const snapshot = JSON.stringify(intent ? [intent.id, intent.subscribed, intent.activationStopped] : null);
     if (snapshot !== this.previousSharing) {this.previousSharing = snapshot; this.changes.emit();}
   }
@@ -344,7 +343,11 @@ export class NotificationInbox {
         : error instanceof SubscriptionResponseError && (error.reason === 'subscription_conflict' ||
           error.reason === 'subscription_changed' || error.reason === 'subscription_expired') ? error.reason : 'internal_error';
       try {
-        this.save(false, {...this.state, leaseHistory: this.leaseHistory({...request, kind: renewal ? 'renewal_failed' : 'registration_failed', reason})});
+        // Repeated attempts by a competing task must not evict the last grant
+        // or cause a disk write for every rejection.
+        if (reason !== 'subscription_conflict' || this.state.leaseHistory?.at(-1)?.reason !== reason) {
+          this.save(false, {...this.state, leaseHistory: this.leaseHistory({...request, kind: renewal ? 'renewal_failed' : 'registration_failed', reason})});
+        }
       } catch { /* Diagnostics must not mask the original failure. */ }
       throw error;
     } finally { this.pendingChecks.delete(check); }
@@ -382,13 +385,19 @@ export class NotificationInbox {
       // including legacy migration with ordinary sharing disabled. They never
       // create a sharing intent or activate reception by themselves.
       const diagnostic = p.source_verification === 'synthetic-test-marker' && p.source_app === 'Dot Notification Lab' && /^DOT-LAB-[A-F0-9]{8}$/.test(p.title);
-      if (!this.sharingAllowed(sharingID) && !diagnostic) throw new Error('Notification sharing is stopped; nothing sent');
+      const control = this.sharingControl();
+      if (this.state.sharingManaged && (!control || control.epoch !== sharingID) && !diagnostic) {
+        throw new Error('Notification sharing is stopped; nothing sent');
+      }
       const sub = this.active();
       if (!sub) throw new Error('No notification subscription; nothing sent');
       const audience = this.routing ? sub.receipt ?? randomUUID() : undefined;
       const n: State['notifications'][number] = { ...p, status: 'pending', received_at: new Date(this.now()).toISOString(),
         ...(audience ? {audience,sharing_epoch:sharingID} : {}) };
-      this.save(true,{...this.state,subscription:audience ? {...sub,receipt:audience} : sub,
+      // A new share can deliver and expire before the next heartbeat. Commit
+      // its binding with the item, before sending anything to the receiver.
+      const sharingChoice = !diagnostic && control ? control.id : sub.sharingChoice;
+      this.save(true,{...this.state,subscription:{...sub, sharingChoice, ...(audience ? {receipt:audience} : {})},
         notifications:[...this.state.notifications,n].slice(-100)});
       const event = { eventId: `evt_notification_${p.id}`, name: eventName, timestamp: p.observed_at,
         data: { session_id: session, notification_id: p.id, ...(audience ? {recipient_receipt:audience} : {}) }, cursor: null };

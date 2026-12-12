@@ -127,6 +127,20 @@ test('only the same active notification callback overlaps signatures for at most
   await check(first);
 });
 
+test('a repeated conflict cannot crowd the last renewal out of the local history', async t => {
+  const s = setup(t); t.after(() => s.inbox.close());
+  await s.inbox.subscribe(request);
+  await s.inbox.subscribe(request);
+  const other = {...request, delivery: {...request.delivery, url: request.delivery.url + '/other'}};
+  for (let i = 0; i < 20; i++) await assert.rejects(s.inbox.subscribe(other), {reason: 'subscription_conflict'});
+  const history = () => s.inbox.deliveryStatus({ids: []}).notificationLease!.history;
+  assert.deepEqual(history().map(e => e.kind), ['created', 'renewed', 'registration_failed']);
+  assert.equal(history().at(-1)?.reason, 'subscription_conflict');
+  await s.inbox.subscribe(request);
+  await assert.rejects(s.inbox.subscribe(other), {reason: 'subscription_conflict'});
+  assert.equal(history().length, 5);
+});
+
 test('local notification diagnostics retain only bounded subscription metadata across restarts', async t => {
   const s = setup(t); s.inbox.close();
   let now = Date.now(), reject = true;

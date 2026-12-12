@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomUUID, randomBytes} from 'node:crypto';
@@ -142,6 +142,21 @@ test('a new sharing choice using the live receiver is bound before the next five
   f.advance(2001);
   const other = {...f.notification, delivery: {...f.notification.delivery, url: f.notification.delivery.url + '/other'}};
   await assert.rejects(f.inbox.subscribe(other), {reason: 'subscription_conflict'});
+  assert.equal(f.events.length, 1);
+});
+
+test('a failed binding write does not break status or deliver an uncommitted notification', async t => {
+  const f = fixture(); t.after(f.close);
+  f.control();
+  await f.inbox.subscribe(f.notification);
+  f.control(false); f.control(true, true);
+  const obstacle = join(f.root, 'notifications.json.tmp');
+  mkdirSync(obstacle);
+  assert.equal(f.inbox.status().notificationReception, 'ready');
+  await assert.rejects(f.inbox.submit(f.payload()));
+  assert.equal(f.events.length, 0);
+  rmSync(obstacle, {recursive: true});
+  await f.inbox.submit(f.payload());
   assert.equal(f.events.length, 1);
 });
 

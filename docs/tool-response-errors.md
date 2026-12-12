@@ -254,7 +254,7 @@ The event domains use these reasons for `events/subscribe` and `events/unsubscri
 | `invalid_arguments` | Correct the selected event's arguments/delivery envelope. |
 | `callback_destination_rejected` | Supply a valid, allowed HTTPS callback URL. |
 | `invalid_signing_secret` | Supply a valid webhook signing secret. |
-| `subscription_conflict` | Another callback is active. Unsubscribe it only if replacement is intended. |
+| `subscription_conflict` | Another callback is active or reserved after Mac notification expiry. Keep the saved receiver during recovery. Unsubscribe it only for an intentional replacement. |
 | `challenge_failed` | Callback verification failed; inspect the callback endpoint before retrying. This retains code `-32015` and message `CallbackEndpointError`. |
 | `subscription_changed` | The subscription was removed or superseded during verification. Check current reception before trying again. |
 | `subscription_expired` | The requested notification lifetime elapsed before the verified registration could be stored. Check current reception and request a fresh lifetime only if still needed. |

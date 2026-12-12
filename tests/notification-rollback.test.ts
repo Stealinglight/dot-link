@@ -1,14 +1,18 @@
 import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes, randomUUID} from 'node:crypto';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {createHash, randomBytes, randomUUID} from 'node:crypto';
+import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
 import {z} from 'zod';
 import {Bridge} from '../server/bridge.ts';
 import {DeliveryRouting} from '../server/delivery-routing.ts';
 import {G2DeliveryAvailability} from '../server/g2-availability.ts';
+import {normalize, normalizeProfile} from '../server/health/data.ts';
+import {HealthVault} from '../server/health/vault.ts';
 import {NotificationInbox} from '../server/notifications.ts';
+import {PairingAuthority} from '../server/pairing-authority.ts';
 import {WebhookSender} from '../server/webhook.ts';
 
 // Freeze the strict per-item format used by Mac 0.6.6. Its top-level reader
@@ -27,14 +31,14 @@ const rollback = z.object({
   }).strict()).max(100),
 });
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, initial: 'legacy' | 'conversation' = 'conversation') {
   const dir = mkdtempSync(join(tmpdir(), 'notification-rollback-'));
   const path = join(dir, 'notification-state.json');
   const read = () => JSON.parse(readFileSync(path, 'utf8'));
   const write = (state: unknown) => writeFileSync(path, JSON.stringify(state));
-  const now = Date.now(), epoch = randomUUID();
+  const now = Date.now(), epoch = randomUUID(), choice = randomUUID();
   writeFileSync(join(dir, 'notification-sharing.json'), JSON.stringify({
-    version:1, id:randomUUID(), epoch, enabled:true, updatedAt:now,
+    version:1, id:choice, epoch, enabled:true, updatedAt:now,
   }));
   const hosts = ['callback.example.test'];
   const events: {notification_id:string; recipient_receipt:string; utterance_id:string}[] = [];
@@ -46,18 +50,21 @@ async function fixture(t: TestContext) {
   });
   const mac = new G2DeliveryAvailability(() => false);
   const routing = new DeliveryRouting(join(dir, 'routing.json'), mac, () => false);
-  const bridge = new Bridge(join(dir, 'bridge.json'), sender, hosts, undefined, {now:() => now, routing});
+  const bridgePath = join(dir, 'bridge-state.json');
+  const openBridge = () => new Bridge(bridgePath, sender, hosts, undefined, {now:() => now, routing});
   const start = () => new NotificationInbox(path, sender, hosts, () => now, routing);
-  let inbox = start();
+  let bridge = openBridge(), inbox = start();
   t.after(() => { inbox.close(); bridge.close(); mac.close(); rmSync(dir, {recursive:true, force:true}); });
   await bridge.subscribe({name:'utterance.created', arguments:{session_id:'personal-g2'},
     delivery:{mode:'webhook', url:'https://callback.example.test/voice', secret:'whsec_' + randomBytes(32).toString('base64')}});
-  inbox.connectConversation(bridge);
+  if (initial === 'conversation') inbox.connectConversation(bridge);
   return {
-    read, events, now, get inbox() { return inbox; },
-    restart(state: unknown = read()) {
+    dir, path, bridgePath, choice, read, events, now, get inbox() { return inbox; }, get bridge() { return bridge; },
+    restart(state?: unknown) {
       inbox.close();
-      write(state);
+      bridge.close();
+      if (state !== undefined) write(state);
+      bridge = openBridge();
       inbox = start();
       inbox.connectConversation(bridge);
     },
@@ -72,6 +79,73 @@ async function fixture(t: TestContext) {
     },
   };
 }
+
+test('a failed upgrade preserves the legacy inbox and retries with the same Dot, paired device, history and vault', async t => {
+  const f = await fixture(t, 'legacy');
+  const pairing = join(f.dir, 'pairing'), client = 'http://127.0.0.1:55501';
+  const authority = new PairingAuthority(pairing);
+  const session = authority.exchange(authority.issue('https://fixture.tailtest.ts.net').code, client)!;
+  const owner = authority.subject(session.token, client);
+  assert.ok(owner);
+  const vault = join(f.dir, 'health/state.enc'), key = randomBytes(32);
+  const profile = normalizeProfile({height:171, weight:72}, f.now);
+  const observations = normalize('recovery', {recharges:[{date:new Date(f.now).toISOString().slice(0,10), heart_rate_avg:60}]}, f.now);
+  assert.ok(profile && observations.length);
+  new HealthVault(vault).write(key, {version:1, owner, enabled:true, profile, observations});
+  const health = new HealthVault(vault).read(key);
+  await f.bridge.submit({id:randomUUID(), text:'Synthetic history entry'}, owner);
+  const history = f.bridge.history(owner), recipient = f.bridge.notificationAudience();
+  assert.equal(history.length, 1);
+  assert.ok(recipient);
+
+  // The old relay stored proof of activation next to a separate notification subscription.
+  const proof = JSON.stringify(['notification-input-v1', f.choice, f.bridge.inputDestination()!.id]);
+  writeFileSync(join(f.dir, 'notification-sharing-activation.json'), JSON.stringify({
+    key:createHash('sha256').update(proof).digest('hex'), id:randomUUID(), createdAt:new Date(f.now).toISOString(),
+    attempts:1, nextAttempt:f.now, delivery:'complete',
+  }));
+  await f.inbox.subscribe({name:'notification.created', arguments:{session_id:'personal-g2'},
+    delivery:{mode:'webhook', url:'https://callback.example.test/notifications', secret:'whsec_' + randomBytes(32).toString('base64')}});
+  await f.notify();
+  f.events.length = 0;
+  const original = readFileSync(f.path), legacy = f.read();
+  assert.equal(rollback.parse(legacy).notifications.length, 1);
+  for (const file of ['location-subscription.json', 'switchbot-consent.json', 'weather-consent.json']) {
+    writeFileSync(join(f.dir, file), randomBytes(32));
+  }
+  // Bridge startup can reorder JSON keys. All other files must remain byte-identical.
+  const snapshot = () => new Map(readdirSync(f.dir, {recursive:true, withFileTypes:true})
+    .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name)).filter(path => path !== f.path)
+    .map(path => [path, path === f.bridgePath ? JSON.parse(readFileSync(path, 'utf8')) : readFileSync(path)]));
+  const before = snapshot();
+  const verify = () => {
+    assert.ok(isDeepStrictEqual(snapshot(), before), 'only the notification file may change');
+    assert.ok(isDeepStrictEqual(new HealthVault(vault).read(key), health));
+    assert.equal(new PairingAuthority(pairing).subject(session.token, client), owner);
+    assert.deepEqual(f.bridge.history(owner), history);
+    assert.equal(f.bridge.notificationAudience(), recipient);
+  };
+
+  mkdirSync(f.path + '.tmp'); // Block the atomic write without changing the original file.
+  f.restart();
+  assert.equal(f.inbox.status().notificationReception, 'unavailable');
+  await assert.rejects(f.notify(), /connection unavailable/);
+  assert.deepEqual(f.events, []);
+  assert.ok(readFileSync(f.path).equals(original));
+  verify();
+  rmdirSync(f.path + '.tmp');
+  f.restart();
+  assert.equal(f.inbox.status().notificationReception, 'conversation');
+  assert.ok(isDeepStrictEqual(f.read(), {...legacy, connection:{choice:f.choice, recipient}}),
+    'the upgrade must add only the binding and preserve the old registration for rollback');
+  verify();
+  const {lookup, ticket} = await f.notify();
+  f.restart();
+  assert.equal(f.events.length, 1);
+  assert.equal(f.inbox.status().notificationConversation, 'unconfirmed');
+  assert.equal(f.inbox.pending(lookup).app_control?.recipient_receipt, ticket.recipient_receipt);
+  verify();
+});
 
 test('a migration probe and its retries stay local even when a verified conversation can receive notifications', async t => {
   const f = await fixture(t);

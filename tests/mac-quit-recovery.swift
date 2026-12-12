@@ -214,7 +214,7 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
         precondition(!receipt(UUID().uuidString, "local_probe") && !receipt(local.notificationID, "accepted"))
         precondition(!NotificationController.matchesLocalReceipt(nil, for: local))
         let choice = controller.sharingIntentID, enabled = controller.shareAllNotifications, paused = controller.paused
-        for state in [NotificationStatus.latestConfirmed, .latestUnconfirmed, .recipientMismatch, .conversationUnavailable] {
+        for state in [NotificationStatus.latestConfirmed, .latestUnconfirmed, .recipientMismatch, .recipientUnverified, .conversationUnavailable] {
             controller.saveDiagnostics(status: state)
             let data = try! Data(contentsOf: controller.diagnosticURL)
             let diagnostic = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
@@ -252,7 +252,9 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
             precondition(controller.testSummary(now: now) == sut.tr("mac.notification_test_detected_local"))
             let newChoice = sut.tr("mac.notification_recipient_mismatch_help")
             precondition(!newChoice.isEmpty && !newChoice.hasPrefix("mac."))
-            for state in NotificationStatus.allCases + [.permission, .recipientMismatch, .conversationUnavailable,
+            precondition(NotificationStatus.recipientUnverified.helpKey == "mac.notification_observing_only")
+            precondition(NotificationStatus.recipientUnverified.indicator == .attention)
+            for state in NotificationStatus.allCases + [.permission, .recipientMismatch, .recipientUnverified, .conversationUnavailable,
                                                          .recipientMismatch, .stopped, .expiredFailed, .ready] {
                 controller.displayStatus(state, trusted: state != .permission)
                 sut.window.contentView!.layoutSubtreeIfNeeded()

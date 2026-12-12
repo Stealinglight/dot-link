@@ -438,7 +438,12 @@ export class NotificationInbox {
     const notificationLease = subscription || leaseHistory || this.pendingChecks.size ? {
       expiresAt: subscription?.expiresAt, verifying: this.pendingChecks.size, history: leaseHistory ?? [],
     } : undefined;
-    return { ...this.receptionStatus(), ...(notificationLease ? {notificationLease} : {}), notifications: ids.map(id => {
+    const reception = this.receptionStatus();
+    // Only a persisted binding lets the Mac distinguish a changed recipient
+    // from a legacy installation that never saved an activation record.
+    const changed = reception.notificationReception === 'recipient_mismatch' && !!this.state.connection;
+    return { ...reception, ...(changed ? {notificationRecipientChanged:true} : {}),
+      ...(notificationLease ? {notificationLease} : {}), notifications: ids.map(id => {
       const n = this.state.notifications.find(item => item.id === id);
       const handoff = n && this.routing?.find('notification', n.id);
       return n ? { id: n.id, status: handoff ? 'chat_handoff' : n.status, received_at: n.received_at,

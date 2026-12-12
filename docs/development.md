@@ -359,6 +359,11 @@ for supported receivers. They cannot replace a host's stored task instructions.
 Start the upgrade trial on the previous release with working notification
 delivery. Keep the original Dot, saved procedures and enabled sources. Run
 separate trials with the old registration still valid and already expired.
+Exercise both orders on the old release. Register before enabling sharing
+and enable sharing before registering. In the first case the old relay can
+skip saving an activation record. Do not insert one. Check for a blocked
+send separately from a delivered signal that the receiver never reads.
+Missing evidence must not prompt the owner to reset sharing.
 Send one quiet and one time-sensitive synthetic item while there is no speech.
 Verify each read and decision, and check that only the intended announcement
 appears once. Repeat after restart and beyond the former expiry. Check that

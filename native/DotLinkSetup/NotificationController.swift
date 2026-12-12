@@ -20,7 +20,7 @@ extension NotificationStatus {
         case .failed: return "mac.notification_reception_failed"
         case .stopped: return "mac.notification_reception_stopped"
         case .ready: return "mac.notification_reception_ready"
-        case .recipientMismatch: return "mac.notification_recipient_mismatch"
+        case .recipientMismatch, .recipientUnverified: return "mac.notification_recipient_mismatch"
         case .conversationUnavailable: return "mac.notification_conversation_unavailable"
         case .upgradeWaiting, .upgradeUnconfirmed: return "mac.notification_upgrade_unconfirmed"
         case .waitingForNotification, .latestUnconfirmed, .latestConfirmed: return "mac.notification_sharing_active"
@@ -48,7 +48,7 @@ extension NotificationStatus {
         case .recipientMismatch: return "mac.notification_recipient_mismatch_help"
         case .upgradeWaiting, .upgradeUnconfirmed: return "mac.notification_upgrade_help"
         case .expiredWaiting: return "mac.notification_renewal_waiting"
-        case .expiredFailed, .failed: return "mac.notification_observing_only"
+        case .expiredFailed, .failed, .recipientUnverified: return "mac.notification_observing_only"
         default: return nil
         }
     }
@@ -56,7 +56,7 @@ extension NotificationStatus {
     var indicator: DotStatus {
         switch self {
         case .sharingOff, .paused, .stopped: return .paused
-        case .migration, .permission, .onHold, .expired, .expiredFailed, .failed, .recipientMismatch: return .attention
+        case .migration, .permission, .onHold, .expired, .expiredFailed, .failed, .recipientMismatch, .recipientUnverified: return .attention
         case .waitingForObserver, .checking, .preparing, .waitingForDot, .expiredWaiting: return .checking
         case .conversationUnavailable, .waitingForNotification, .latestUnconfirmed: return .checking
         case .upgradeWaiting, .upgradeUnconfirmed: return .attention

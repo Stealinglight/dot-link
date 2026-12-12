@@ -8,6 +8,7 @@ struct NotificationReception {
     private(set) var conversation: String?
     let latestDecision: String?
     let upgradeUnconfirmed: Bool
+    let recipientChanged: Bool
 
     init?(_ response: [String: Any]) {
         subscribed = response["notificationSubscribed"] as? Bool
@@ -19,6 +20,7 @@ struct NotificationReception {
         conversation = response["notificationConversation"] as? String
         latestDecision = response["notificationLatestDecision"] as? String
         upgradeUnconfirmed = state == "conversation" && response["notificationUpgradeUnconfirmed"] as? Bool == true
+        recipientChanged = response["notificationRecipientChanged"] as? Bool == true
     }
 
     mutating func waitForLatest() {
@@ -31,7 +33,7 @@ struct NotificationReception {
 enum NotificationStatus: String, CaseIterable {
     case paused, migration, sharingOff, permission, waitingForObserver, onHold
     case checking, preparing, waitingForDot, expired, expiredWaiting, expiredFailed, failed, stopped, ready
-    case recipientMismatch, conversationUnavailable, waitingForNotification, latestUnconfirmed, latestConfirmed
+    case recipientMismatch, recipientUnverified, conversationUnavailable, waitingForNotification, latestUnconfirmed, latestConfirmed
     case upgradeWaiting, upgradeUnconfirmed
 
     static func resolve(suspended: Bool, migrating: Bool, migrationRequested: Bool, paused: Bool,
@@ -48,8 +50,10 @@ enum NotificationStatus: String, CaseIterable {
         guard let reception else { return .checking }
         if reception.state == "stopped" { return .stopped }
         if reception.state == "off" { return .checking }
-        // Only an explicit mismatch justifies offering a new sharing choice.
-        if reception.state == "recipient_mismatch" { return .recipientMismatch }
+        // Missing upgrade evidence does not mean the user changed Dot.
+        if reception.state == "recipient_mismatch" {
+            return reception.recipientChanged ? .recipientMismatch : .recipientUnverified
+        }
         // The legacy subscription can remain active or expire independently.
         if reception.state == "unavailable" { return .conversationUnavailable }
         switch reception.conversation {

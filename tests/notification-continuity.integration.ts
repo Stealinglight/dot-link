@@ -407,6 +407,8 @@ for (const change of ['sharing off', 'stale heartbeat', 'different conversation'
     assert.equal(f.events.length, 1);
     const off = change === 'sharing off' || change === 'stale heartbeat';
     assert.equal((await f.tool('get_status')).notificationReception, off ? 'off' : 'recipient_mismatch');
+    assert.equal(f.relay.inbox.deliveryStatus({ids:[]}).notificationRecipientChanged, off ? undefined : true);
+    assert.equal('notificationRecipientChanged' in await f.tool('get_status'), false);
   });
 }
 
@@ -614,6 +616,7 @@ test('without evidence of the old request, migration stops but a fresh opt-in wo
   await assert.rejects(f.relay.inbox.submit(f.item()));
   assert.deepEqual(f.events, []);
   assert.equal((await f.tool('get_status')).notificationReception, 'recipient_mismatch');
+  assert.equal(f.relay.inbox.deliveryStatus({ids:[]}).notificationRecipientChanged, undefined);
   f.share(false);
   f.share(true, true);
   await f.restart();

@@ -128,6 +128,8 @@ for subscribed in [true, false] {
     upgrade["notificationReception"] = "stopped"
     check(status(NotificationReception(upgrade)) == .stopped)
     upgrade["notificationReception"] = "recipient_mismatch"
+    check(status(NotificationReception(upgrade)) == .recipientUnverified)
+    upgrade["notificationRecipientChanged"] = true
     check(status(NotificationReception(upgrade)) == .recipientMismatch)
     upgrade["notificationReception"] = "unavailable"
     check(status(NotificationReception(upgrade)) == .conversationUnavailable)
@@ -156,7 +158,8 @@ check(remote("conversation") == .checking)
 check(remote("conversation", expired: true, activation: "failed", conversation: "unknown") == .checking)
 check(remote("unavailable", expired: true, activation: "failed", conversation: "confirmed") == .conversationUnavailable)
 check(status(NotificationReception(["notificationReception": "unavailable"])) == .conversationUnavailable)
-let mismatch = NotificationReception(["notificationReception": "recipient_mismatch"])
+check(status(NotificationReception(["notificationReception": "recipient_mismatch"])) == .recipientUnverified)
+let mismatch = NotificationReception(["notificationReception": "recipient_mismatch", "notificationRecipientChanged": true])
 check(status(mismatch) == .recipientMismatch)
 check(status(mismatch, sharing: false) == .sharingOff)
 check(status(mismatch, suspended: true) == .paused)
@@ -164,7 +167,7 @@ check(status(mismatch, paused: true) == .paused)
 check(status(mismatch, trusted: false) == .permission)
 check(status(mismatch, observing: false) == .waitingForObserver)
 check(status(mismatch, ledgerHealthy: false) == .onHold)
-check(remote("recipient_mismatch", expired: true, activation: "failed", conversation: "confirmed") == .recipientMismatch)
+check(remote("recipient_mismatch", expired: true, activation: "failed", conversation: "confirmed") == .recipientUnverified)
 check(remote("stopped", conversation: "recipient_mismatch") == .stopped)
 check(remote("unavailable", conversation: "recipient_mismatch") == .conversationUnavailable)
 check(remote("conversation", conversation: "recipient_mismatch") == .checking)

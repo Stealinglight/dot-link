@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.5</title><sparkle:version>152</sparkle:version><sparkle:shortVersionString>0.6.5</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">If Mac notification sharing doesn’t start, Dot Link checks again automatically. If you still can’t receive notifications, open “Mac notifications” in the Dot Link menu to see what to do next.
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.5-152/Dot-Link-0.6.5-152-arm64.zip" sparkle:installationType="application" sparkle:edSignature="BJ1UIlRtmiI5oMI4Dn9FXWlN98IDln4PfZ3rsDGMKkVY3PyGxUniImxSrUSAAV9gv+BJfBBEwtZtV7L7xoljDg==" length="70160020" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: SsyNS0zMd5V4Wizz6S9DohDwsvf+P4nv0JUixOhZ4WEv4y6Wv1XKp5Iv6hiR4D7Qzcjqd++NP1NbbcDMUN9fBQ==
-length: 1229
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.6</title><sparkle:version>153</sparkle:version><sparkle:shortVersionString>0.6.6</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Improved Mac notification reception after updates and overnight breaks. Leave notification sharing on when you update.
+- Dot Link keeps your existing notification receiver if its registration expires. Delivery resumes when that receiver reconnects and renews its registration.
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.6-153/Dot-Link-0.6.6-153-arm64.zip" sparkle:installationType="application" sparkle:edSignature="0RzYkcrjc9Z9RPBm+mazzWnuXWW/aLx/z4LuNwROI0fl3B4xZPs4MfT1mauDH53SE1T8PImHHN3owyFA/t+jBQ==" length="70163261" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: vLhOKfRZS+W3DyrKENcgE+ABM6i5C82HTEFnpv/xNXe2EeTuAH921u8Gcwj3XM03cJNlpKk+QN/77AMQ/rbWDQ==
+length: 1308
 -->

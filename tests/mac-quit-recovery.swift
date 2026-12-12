@@ -165,12 +165,21 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
         let originalLanguage = sut.language, size = sut.window.contentView!.frame.size
         sut.window.setContentSize(NSSize(width: 580, height: size.height))
         sut.showingNotifications = true
+        for state in [NotificationStatus.latestConfirmed, .latestUnconfirmed, .conversationUnavailable] {
+            controller.saveDiagnostics(status: state)
+            let data = try! Data(contentsOf: controller.diagnosticURL)
+            let diagnostic = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+            precondition(diagnostic["notificationStatus"] as? String == state.rawValue)
+        }
         for language in Localization.shared.languages {
             sut.language = language
             sut.render()
             precondition(sut.statusItem.menu!.items.contains { $0.title == controller.notificationSummary })
             precondition(controller.connectionLabel.stringValue == controller.notificationSummary)
             let help = controller.statusHelp!
+            let latest: [NotificationStatus] = [.conversationUnavailable, .waitingForNotification, .latestUnconfirmed, .latestConfirmed]
+            precondition(latest.allSatisfy { $0.helpKey == nil })
+            precondition(Set((latest + [.expired, .ready]).map { sut.tr($0.titleKey) }).count == 6)
             for state in NotificationStatus.allCases + [.permission, .expiredFailed, .ready] {
                 controller.displayStatus(state)
                 sut.window.contentView!.layoutSubtreeIfNeeded()
@@ -180,7 +189,7 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
                 precondition(help.isHidden == (state.helpKey == nil))
                 precondition(help.stringValue.contains("Dot Link.app") == (state == .permission))
                 precondition(help.stringValue.contains("−") == (state == .permission))
-                precondition((state.indicator == .ready) == (state == .ready))
+                precondition((state.indicator == .ready) == (state == .ready || state == .latestConfirmed))
                 for field in [title, help] where !field.isHidden {
                     let bounds = NSRect(x: 0, y: 0, width: field.frame.width, height: 1000)
                     let required = field.cell!.cellSize(forBounds: bounds)

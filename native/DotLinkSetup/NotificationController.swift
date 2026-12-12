@@ -20,6 +20,10 @@ extension NotificationStatus {
         case .failed: return "mac.notification_reception_failed"
         case .stopped: return "mac.notification_reception_stopped"
         case .ready: return "mac.notification_reception_ready"
+        case .conversationUnavailable: return "mac.notification_conversation_unavailable"
+        case .waitingForNotification: return "mac.notification_waiting_for_next"
+        case .latestUnconfirmed: return "mac.notification_latest_unconfirmed"
+        case .latestConfirmed: return "mac.notification_latest_confirmed"
         }
     }
 
@@ -37,7 +41,8 @@ extension NotificationStatus {
         case .sharingOff, .paused, .stopped: return .paused
         case .migration, .permission, .onHold, .expired, .expiredFailed, .failed: return .attention
         case .waitingForObserver, .checking, .preparing, .waitingForDot, .expiredWaiting: return .checking
-        case .ready: return .ready
+        case .conversationUnavailable, .waitingForNotification, .latestUnconfirmed: return .checking
+        case .ready, .latestConfirmed: return .ready
         }
     }
 }
@@ -329,7 +334,7 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         displayStatus(status)
         changed?()
         stateLabel.stringValue += tr("mac.notification_display_permission", ["permission": permissionText])
-        saveDiagnostics()
+        saveDiagnostics(status: status)
     }
     func displayStatus(_ status: NotificationStatus) {
         connectionLabel.stringValue = tr(status.titleKey)
@@ -350,7 +355,7 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         connectionStatusIcon.image = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
         connectionStatusIcon.contentTintColor = statusColor
     }
-    func saveDiagnostics() {
+    func saveDiagnostics(status: NotificationStatus? = nil) {
         struct Diagnostic: Codable {
             let version: Int, pid: Int32
             let updatedAt: Double
@@ -366,6 +371,7 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             let lineExtractions: [NotificationForwarder.ExtractionEvent]
             let lineDeliveries: [NotificationDeliveryLedger.Entry]
             let lineLedgerHealthy: Bool
+            let notificationStatus: String
             let notificationSubscriptionReady: Bool?
             let notificationStatusAvailable: Bool
         }
@@ -378,6 +384,7 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             shareAllNotifications: shareAllNotifications, structureProbeActive: structureProbeEnabled, structureSnapshots: structureSnapshots,
             lineExtractions: lineDelivery.extractionEvents,
             lineDeliveries: Array(lineDelivery.ledger.entries.suffix(100)), lineLedgerHealthy: lineDelivery.ledger.healthy,
+            notificationStatus: (status ?? notificationStatus).rawValue,
             notificationSubscriptionReady: lineDelivery.subscriptionReady, notificationStatusAvailable: lineDelivery.statusAvailable)
         do {
             let data = try JSONEncoder().encode(record)

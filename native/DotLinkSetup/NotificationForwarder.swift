@@ -1,25 +1,33 @@
 import Foundation
 
 struct NotificationReception {
-    let subscribed: Bool
+    let subscribed: Bool?
     let state: String?
     let expired: Bool
     let activation: String?
+    private(set) var conversation: String?
 
     init?(_ response: [String: Any]) {
-        guard let subscribed = response["notificationSubscribed"] as? Bool else { return nil }
-        self.subscribed = subscribed
+        subscribed = response["notificationSubscribed"] as? Bool
         state = response["notificationReception"] as? String
+        guard subscribed != nil || state == "conversation" || state == "unavailable" ||
+                state == "stopped" || state == "off" else { return nil }
         expired = response["notificationSubscriptionExpired"] as? Bool == true
         activation = response["notificationActivation"] as? String
+        conversation = response["notificationConversation"] as? String
+    }
+
+    mutating func waitForLatest() {
+        if conversation == "confirmed" || conversation == "available" { conversation = "unconfirmed" }
     }
 }
 
 // The Mac can observe notifications while Dot cannot yet receive them.
 // Use a single state for the menu, the settings summary and its guidance.
-enum NotificationStatus: CaseIterable {
+enum NotificationStatus: String, CaseIterable {
     case paused, migration, sharingOff, permission, waitingForObserver, onHold
     case checking, preparing, waitingForDot, expired, expiredWaiting, expiredFailed, failed, stopped, ready
+    case conversationUnavailable, waitingForNotification, latestUnconfirmed, latestConfirmed
 
     static func resolve(suspended: Bool, migrating: Bool, migrationRequested: Bool, paused: Bool,
                         sharing: Bool, trusted: Bool, observing: Bool, ledgerHealthy: Bool,
@@ -34,6 +42,15 @@ enum NotificationStatus: CaseIterable {
         guard let reception else { return .checking }
         if reception.state == "stopped" { return .stopped }
         if reception.state == "off" { return .checking }
+        // The legacy subscription can remain active or expire independently.
+        if reception.state == "unavailable" { return .conversationUnavailable }
+        switch reception.conversation {
+        case "unavailable": return .conversationUnavailable
+        case "available": return .waitingForNotification
+        case "unconfirmed": return .latestUnconfirmed
+        case "confirmed": return .latestConfirmed
+        default: if reception.state == "conversation" { return .checking }
+        }
         if reception.state == "needs_attention" || reception.activation == "failed" {
             return reception.expired ? .expiredFailed : .failed
         }
@@ -41,7 +58,7 @@ enum NotificationStatus: CaseIterable {
             return reception.activation == "pending" || reception.activation == "accepted" ? .expiredWaiting : .expired
         }
         // Older relays report only the subscription flag.
-        if reception.subscribed && (reception.state == nil || reception.state == "ready") { return .ready }
+        if reception.subscribed == true && (reception.state == nil || reception.state == "ready") { return .ready }
         if reception.activation == "accepted" { return .waitingForDot }
         return .preparing
     }
@@ -92,12 +109,13 @@ final class NotificationForwarder {
             let data = try JSONSerialization.data(withJSONObject: ["version": 1, "id": id, "epoch": epoch, "enabled": enabled, "updatedAt": now * 1000])
             try data.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            if lastSharingWrite?.epoch != epoch { reception = nil }
+            if lastSharingWrite?.epoch != epoch { reception = nil; latestObservedID = nil }
             lastSharingWrite = (id, epoch, enabled, now)
         } catch { lastSharingWrite = nil; reception = nil }
     }
     private var generation = 0
     private var statusTask: URLSessionDataTask?
+    private var latestObservedID: String?
     private(set) var extractionEvents: [ExtractionEvent] = []
     private(set) var reception: NotificationReception?
     var subscriptionReady: Bool? { reception?.subscribed }
@@ -140,6 +158,8 @@ final class NotificationForwarder {
             guard payloads.count < 100 else { disposition = "queue_full"; continue }
             guard let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970) else { disposition = "ledger_unavailable"; continue }
             disposition = "reserved"; notificationID = entry.id
+            latestObservedID = entry.id
+            reception?.waitForLatest()
             let payload = Payload(identity: identity, id: entry.id, sourceApp: notification.sourceApp, title: notification.title,
                 body: notification.body, observedAt: entry.observedAt, sharingID: lastSharingWrite?.enabled == true ? lastSharingWrite?.epoch : nil)
             payloads[identity] = payload
@@ -223,13 +243,21 @@ final class NotificationForwarder {
                     let http = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard error == nil, http == 200, let data,
                           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                          let reception = NotificationReception(value),
+                          var reception = NotificationReception(value),
                           let records = value["notifications"] as? [[String: Any]] else {
                         self.reception = nil; self.changed(); return
                     }
                     // Earlier delivery receipts are still useful, but the status from
                     // before a pause or a change in sharing is no longer current.
-                    if let epoch, self.lastSharingWrite?.epoch == epoch { self.reception = reception }
+                    if let epoch, self.lastSharingWrite?.epoch == epoch {
+                        // A poll can race a new post. Never show the preceding
+                        // item's confirmation while the newer one is outstanding.
+                        if let latest = self.latestObservedID, !records.contains(where: {
+                            $0["id"] as? String == latest && $0["dot_read_at"] is String &&
+                            ($0["decided_at"] is String || $0["announced_at"] is String || $0["status"] as? String == "chat_handoff")
+                        }) { reception.waitForLatest() }
+                        self.reception = reception
+                    }
                     for record in records {
                         guard let id = record["id"] as? String, let entry = entries.first(where: { $0.id == id }),
                               let status = record["status"] as? String, status != "unknown" else { continue }

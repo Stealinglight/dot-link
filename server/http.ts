@@ -163,7 +163,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
       case 'server/discover': result = { resultType: 'complete', supportedVersions: ['2026-07-28'], capabilities: { tools: {}, events: {} }, serverInfo: { name: 'even-g2-dot', version: packageVersion } }; break;
       case 'initialize': result = { protocolVersion: '2025-11-25', serverInfo: { name: 'even-g2-dot', version: packageVersion }, capabilities: { tools: {}, events: {}, experimental: { events: {} } } }; break;
       case 'ping': result = {}; break;
-      case 'events/list': result = { events: [eventDefinition, ...(notifications ? [notificationEvent] : []), ...(locations ? [locationEvent] : []), ...(health ? [healthEvent] : [])] }; break;
+      case 'events/list': result = { events: [eventDefinition, ...(notifications && !notifications.usesConversation ? [notificationEvent] : []), ...(locations ? [locationEvent] : []), ...(health ? [healthEvent] : [])] }; break;
       case 'events/subscribe':
       case 'events/unsubscribe': {
         const p = z.object({ name: z.string().min(1) }).safeParse(params);
@@ -171,6 +171,11 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
         const { name } = p.data;
         if (!['utterance.created', 'notification.created', 'location.updated', 'health.updated'].includes(name)) {
           throw new ToolRejection('unknown_event', 'The event is unknown. Refresh events/list and select an available event.');
+        }
+        // An old unsubscribe must still be honored. A new registration would
+        // create a second destination for the same owner's notifications.
+        if (name === 'notification.created' && notifications?.usesConversation && method === 'events/subscribe') {
+          throw new ToolRejection('event_unavailable', 'Notifications use the existing conversation. Do not create or renew a separate task.');
         }
         const feature = name === 'utterance.created' ? bridge : name === 'notification.created' ? notifications : name === 'health.updated' ? health : locations;
         if (!feature) throw new ToolRejection('event_unavailable', 'The event is unavailable. Refresh events/list and use an available event.');

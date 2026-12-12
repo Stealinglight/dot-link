@@ -130,14 +130,7 @@ try {activation.push(new SharingActivation(health.activationStore,bridge,health,
 catch {console.error('Health activation unavailable; ordinary conversation remains available');}
 try { activation.push(new SharingActivation(resolve('.runtime/sharing-activation.json'), bridge, locations)); }
 catch { console.error('Sharing activation unavailable; ordinary conversation remains available'); }
-if (notifications) {
-  try {
-    const reception = new SharingActivation(resolve('.runtime/notification-sharing-activation.json'), bridge, notifications, Date.now, 'notification');
-    notifications.activationPhase = () => reception.notificationPhase();
-    activation.push(reception);
-  }
-  catch { console.error('Notification activation unavailable; ordinary conversation remains available'); }
-}
+notifications?.connectConversation(bridge);
 let places: PlaceAssociations | undefined;
 let placeTimer: NodeJS.Timeout | undefined;
 if (appExecutable) {

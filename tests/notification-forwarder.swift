@@ -4,6 +4,12 @@ final class FixtureProtocol: URLProtocol {
     static let lock = NSLock()
     private static var recordedPosts: [[String: Any]] = []
     private static var failFirst = false
+    private static var statusReply: Data?
+    static func confirm(_ records: [[String: Any]]) {
+        lock.lock(); defer { lock.unlock() }
+        statusReply = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": true,
+            "notificationReception": "conversation", "notificationConversation": "confirmed", "notifications": records])
+    }
     static var posts: [[String: Any]] {
         lock.lock(); defer { lock.unlock() }; return recordedPosts
     }
@@ -20,14 +26,18 @@ final class FixtureProtocol: URLProtocol {
             while stream.hasBytesAvailable { let n = stream.read(&bytes, maxLength: bytes.count); if n <= 0 { break }; body.append(contentsOf: bytes.prefix(n)) }
         }
         let value = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        Self.lock.lock(); let reply = Self.statusReply; Self.lock.unlock()
         let data: Data
         if request.url!.path == "/api/notifications" {
             Self.lock.lock(); Self.recordedPosts.append(value); let shouldFail = Self.failFirst; Self.failFirst = false; Self.lock.unlock()
             if shouldFail { client?.urlProtocol(self, didFailWithError: URLError(.timedOut)); return }
             data = try! JSONSerialization.data(withJSONObject: ["notification_id": value["id"]!, "status": "accepted"])
+        } else if let reply {
+            data = reply
         } else if Self.posts.isEmpty {
-            data = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": false, "notificationReception": "needs_attention",
-                "notificationActivation": "failed", "notificationSubscriptionExpired": true, "notifications": []])
+            data = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": false, "notificationReception": "conversation",
+                "notificationActivation": "failed", "notificationSubscriptionExpired": true,
+                "notificationConversation": "confirmed", "notifications": []])
         } else {
             // A previous relay can report readiness without a reception state.
             data = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": true, "notifications": []])
@@ -66,7 +76,7 @@ let sharingID = UUID().uuidString.lowercased()
 forwarder.syncSharing(id: sharingID)
 forwarder.refreshStatus()
 wait { forwarder.statusAvailable }
-check(forwarder.subscriptionReady == false && forwarder.reception?.state == "needs_attention")
+check(forwarder.subscriptionReady == false && forwarder.reception?.state == "conversation")
 check(forwarder.reception?.expired == true && forwarder.reception?.activation == "failed")
 func status(_ reception: NotificationReception?, suspended: Bool = false, migrating: Bool = false,
             migrationRequested: Bool = false, paused: Bool = false, sharing: Bool = true,
@@ -75,7 +85,15 @@ func status(_ reception: NotificationReception?, suspended: Bool = false, migrat
              paused: paused, sharing: sharing, trusted: trusted, observing: observing,
              ledgerHealthy: ledgerHealthy, reception: reception)
 }
-let expired = forwarder.reception
+let confirmed = forwarder.reception
+check(status(confirmed) == .latestConfirmed)
+check(status(confirmed, sharing: false) == .sharingOff)
+check(status(confirmed, paused: true) == .paused)
+check(status(confirmed, trusted: false) == .permission)
+check(status(confirmed, observing: false) == .waitingForObserver)
+check(status(confirmed, ledgerHealthy: false) == .onHold)
+let expired = NotificationReception(["notificationSubscribed": false, "notificationReception": "needs_attention",
+                                     "notificationActivation": "failed", "notificationSubscriptionExpired": true])
 check(status(expired) == .expiredFailed)
 check(status(expired, trusted: false, observing: false) == .permission)
 check(status(expired, trusted: true, observing: false) == .waitingForObserver)
@@ -94,10 +112,11 @@ check(status(ready, ledgerHealthy: false) == .onHold)
 check(status(ready, paused: true) == .paused)
 check(status(ready, trusted: false) == .permission)
 check(status(NotificationReception(["notificationSubscribed": true, "notificationReception": "off"])) == .checking)
-func remote(_ state: String, expired: Bool = false, activation: String? = nil) -> NotificationStatus {
+func remote(_ state: String, expired: Bool = false, activation: String? = nil, conversation: String? = nil) -> NotificationStatus {
     var value: [String: Any] = ["notificationSubscribed": false, "notificationReception": state,
                                 "notificationSubscriptionExpired": expired]
     value["notificationActivation"] = activation
+    value["notificationConversation"] = conversation
     return status(NotificationReception(value))
 }
 check(remote("preparing") == .preparing)
@@ -108,6 +127,26 @@ check(remote("preparing", expired: true, activation: "accepted") == .expiredWait
 check(remote("stopped", expired: true) == .stopped)
 check(remote("needs_attention") == .failed)
 check(remote("needs_attention", expired: true) == .expiredFailed)
+check(remote("preparing", expired: true, activation: "accepted", conversation: "available") == .waitingForNotification)
+check(remote("needs_attention", expired: true, activation: "failed", conversation: "unconfirmed") == .latestUnconfirmed)
+check(remote("needs_attention", expired: true, conversation: "unknown") == .expiredFailed)
+check(remote("stopped", expired: true, conversation: "confirmed") == .stopped)
+check(remote("off", expired: true, conversation: "confirmed") == .checking)
+check(remote("conversation") == .checking)
+check(remote("conversation", expired: true, activation: "failed", conversation: "unknown") == .checking)
+check(remote("unavailable", expired: true, activation: "failed", conversation: "confirmed") == .conversationUnavailable)
+check(status(NotificationReception(["notificationReception": "unavailable"])) == .conversationUnavailable)
+check(status(NotificationReception(["notificationReception": "conversation", "notificationConversation": "available"])) == .waitingForNotification)
+let conversationStates: [String: NotificationStatus] = ["available": .waitingForNotification,
+    "unconfirmed": .latestUnconfirmed, "confirmed": .latestConfirmed, "unavailable": .conversationUnavailable]
+for (conversation, expected) in conversationStates {
+    for subscribed in [true, false] {
+        for expired in [true, false] {
+            check(status(NotificationReception(["notificationReception": "conversation", "notificationConversation": conversation,
+                "notificationSubscribed": subscribed, "notificationActivation": "failed", "notificationSubscriptionExpired": expired])) == expected)
+        }
+    }
+}
 let controlURL = root.appendingPathComponent("notification-sharing.json")
 func sharing() throws -> [String: Any] { try JSONSerialization.jsonObject(with: Data(contentsOf: controlURL)) as! [String: Any] }
 let initialSharing = try sharing(); check(initialSharing["id"] as? String == sharingID)
@@ -181,6 +220,27 @@ check(afterIdle["epoch"] as? String != sharingEpoch)
 check(afterIdle["updatedAt"] as? Double == sharingTime * 1000)
 check(FixtureProtocol.posts.last?["sharing_id"] as? String == afterIdle["epoch"] as? String)
 check(afterIdle["id"] as? String == sharingID)
+// A late poll can describe the preceding item even after a new post has started.
+func record(_ id: String, decided: Bool) -> [String: Any] {
+    var value: [String: Any] = ["id": id, "status": "accepted", "dot_read_at": "2026-12-12T08:00:00Z"]
+    if decided { value["decided_at"] = "2026-12-12T08:00:01Z"; value["disposition"] = "silent" }
+    return value
+}
+let previous = FixtureProtocol.posts.last!["id"] as! String
+FixtureProtocol.confirm([record(previous, decided: true)])
+wait { forwarder.refreshStatus(); return status(forwarder.reception) == .latestConfirmed }
+let newest = NotificationReader.opaqueIdentity("newest")
+forwarder.observe(fixture("newest"), selected: true)
+check(status(forwarder.reception) == .latestUnconfirmed)
+wait { forwarder.ledger.entry(newest)?.stage == "dot_notified" }
+let newestID = forwarder.ledger.entry(newest)!.id
+FixtureProtocol.confirm([record(newestID, decided: false)])
+wait { forwarder.refreshStatus(); return forwarder.ledger.entry(newest)?.stage == "dot_read" }
+check(status(forwarder.reception) == .latestUnconfirmed)
+FixtureProtocol.confirm([record(newestID, decided: true)])
+wait { forwarder.refreshStatus(); return forwarder.ledger.entry(newest)?.stage == "dot_silent" }
+check(status(forwarder.reception) == .latestConfirmed)
+check(forwarder.subscriptionReady == true)
 print("\(count) notification selection/retry/cancellation checks passed")
 }
 }

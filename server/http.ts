@@ -48,6 +48,7 @@ const statusArguments = z.union([
 const contextResponders = new WeakMap<Bridge, ContextResponder>();
 
 export interface FactorSources {
+  notifications?: NotificationInbox;
   switchbot?: SwitchBotContext;
   home?: HomeDesignationConversation;
   bridge: Bridge;
@@ -104,6 +105,7 @@ function registeredReceipt(factors: readonly FactorRegistration[], sources: Fact
 }
 
 export const decisionFactorReaders = [
+  registerDecisionFactor(pendingNotificationsTool, ({notifications}) => notifications && (args => notifications.pending(args))),
   registerDecisionFactor(savedPlacesTool, ({places}) => places && (args => places.lookup(args)), undefined,
     ({places}, id) => places?.responseContext(id), ({places}) => places && placeTraversal),
   registerDecisionFactor(savedHomeDevicesTool, ({home}) => home && (args => home.lookup(args)), undefined,
@@ -135,7 +137,7 @@ const notificationWorkflow = {
 };
 
 export async function rpc(bridge: Bridge, raw: unknown, notifications?: NotificationInbox, locations?: LocationContext, history?: HistoryReader, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: EnvironmentHistory, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders, places?: PlaceAssociations, placeConversation?:PlaceConversation, home?: HomeDesignationConversation): Promise<unknown> {
-  const sources = {bridge, switchbot, health, weather, locations, history, archives, places, home};
+  const sources = {bridge, notifications, switchbot, health, weather, locations, history, archives, places, home};
   const hasContext = () => !!(switchbot || locations || health || history?.responseGuard || weather || archives) ||
     factors.some(factor => factor.resolveReceipt && factor.bind(sources));
   // Control and conversation tools retain their own response and error formats.
@@ -149,7 +151,6 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
     {tool: chatDeliveryTool, available: !!bridge?.routing},
     {tool: statusTool, available: true}, {tool: pendingTool, available: true},
     {tool: replyTool, available: true}, {tool: sendMessageTool, available: true},
-    {tool: pendingNotificationsTool, available: !!notifications},
     {tool: announceNotificationTool, available: !!notifications},
     {tool: notificationDispositionTool, available: !!notifications},
     {tool: locationResponseTool, available: !!locations},
@@ -228,7 +229,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
             const read = factor.bind(sources);
             if (!read) throw new ToolRejection('tool_unavailable', 'The tool is unavailable. Refresh tools/list and use an available tool.');
             return read(args);
-          })};
+          }, factor.tool)};
         }
         const control = controls.find(entry => entry.tool.name === name);
         if (!control) {
@@ -250,7 +251,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
         }
         if (name === 'get_pending_utterances') {
           return { jsonrpc: '2.0', id, ...await rpcResponse(() => bridge.pendingResult(args, activations.flatMap(item => item.pending()),
-            notifications?.usesConversation ? notifications.conversationAction() ?? 'available' : undefined)) };
+            notifications?.conversationAction())) };
         }
         return { jsonrpc: '2.0', id, ...await toolResponse(() => {
           switch (name) {
@@ -266,7 +267,6 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
               if (!('lookup' in parsed.data)) return status;
               return {...status, recent_question: bridge.recentQuestion(parsed.data.received_at)};
             }
-            case 'get_pending_notifications': return notifications!.pending(args);
             case 'get_recent_announcements': return bridge.recentAnnouncements(args);
             case 'respond_to_history': return history!.respond!(args);
             case 'respond_to_health': return health!.respond(args);
@@ -328,7 +328,7 @@ function viewConversationRow<T extends object>(row: T, ownerActions: boolean) {
 
 export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: string; notification?: string; healthAdmin?: string }, notifications?: NotificationInbox, locations?: LocationContext, histories?: LocationHistoryStore, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: FactorArchives, availability?: G2DeliveryAvailability, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders, places?: PlaceAssociations, home?: HomeDesignationConversation) {
   if (tokens.mcp.length < 32 || tokens.device.length < 32 || tokens.mcp === tokens.device) throw new Error('Use distinct bridge tokens of at least 32 characters');
-  if (notifications && (!tokens.notification || tokens.notification.length < 32 || [tokens.mcp, tokens.device].includes(tokens.notification))) throw new Error('Use a distinct notification ingestion token');
+  if ((notifications || tokens.notification) && (!tokens.notification || tokens.notification.length < 32 || [tokens.mcp, tokens.device].includes(tokens.notification))) throw new Error('Use a distinct notification ingestion token');
   if (health && (!tokens.healthAdmin || tokens.healthAdmin.length < 32 || [tokens.mcp,tokens.device,tokens.notification].includes(tokens.healthAdmin))) throw new Error('Use a distinct health settings token');
   const instance = randomUUID();
   const registeredFactors = [...factors];
@@ -360,7 +360,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
     if (request.headers.origin) { send(403, { error: 'Browser origin not enabled' }); return; }
     // This bridge uses static credentials, not OAuth. Missing metadata and
     // other unknown routes must be 404 rather than an authentication challenge.
-    if (!['/mcp', '/api/status', '/api/messages', '/api/updates', '/api/utterances', '/api/timings', ...(availability ? ['/api/g2-availability', ...(bridge.routing ? ['/api/conversations/delete'] : [])] : []), ...(notifications ? ['/api/notifications', '/api/notifications/status'] : []), ...(locations ? ['/api/location/control', '/api/location/update', '/api/location/revoke'] : []), ...(histories ? ['/api/location/history'] : []), ...(weather ? ['/api/weather'] : []), ...(health ? ['/api/health', '/api/health/setup'] : []), ...(switchbot ? ['/api/switchbot'] : []), ...(archives ? ['/api/factor-history'] : []), ...(places ? ['/api/place-associations'] : []), ...(home ? ['/api/home-designations/confirm'] : [])].includes(request.url ?? '')) {
+    if (!['/mcp', '/api/status', '/api/messages', '/api/updates', '/api/utterances', '/api/timings', ...(availability ? ['/api/g2-availability', ...(bridge.routing ? ['/api/conversations/delete'] : [])] : []), ...(notifications ? ['/api/notifications'] : []), ...(tokens.notification ? ['/api/notifications/status'] : []), ...(locations ? ['/api/location/control', '/api/location/update', '/api/location/revoke'] : []), ...(histories ? ['/api/location/history'] : []), ...(weather ? ['/api/weather'] : []), ...(health ? ['/api/health', '/api/health/setup'] : []), ...(switchbot ? ['/api/switchbot'] : []), ...(archives ? ['/api/factor-history'] : []), ...(places ? ['/api/place-associations'] : []), ...(home ? ['/api/home-designations/confirm'] : [])].includes(request.url ?? '')) {
       send(404, { error: 'Not found' }); return;
     }
     const token = request.url === '/api/health/setup' ? (tokens.healthAdmin ?? '') : request.url === '/mcp' ? tokens.mcp : ['/api/notifications', '/api/notifications/status'].includes(request.url ?? '') ? tokens.notification! : tokens.device;
@@ -461,8 +461,13 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
         response.once('finish', () => notifications?.markClientResponse(messages.map(n => n.id)));
         send(200, messages); return;
       }
-      if (notifications && request.url === '/api/notifications/status' && request.method === 'POST') {
-        send(200, notifications.deliveryStatus(await body(request))); return;
+      if (request.url === '/api/notifications/status' && request.method === 'POST') {
+        const query = await body(request);
+        // A disabled inbox must not look like a successful check or a lost
+        // Accessibility permission. No ingestion route is open in this state.
+        send(200, notifications ? notifications.deliveryStatus(query) :
+          {notificationReception:'unavailable', notificationSubscribed:false, notifications:[]});
+        return;
       }
       if (request.url === '/api/updates' && request.method === 'GET') {
         const after = request.headers['x-g2-revision'];

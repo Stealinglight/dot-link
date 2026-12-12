@@ -305,6 +305,52 @@ for decision: String? in ["handled", "later", nil] {
 }
 allowed = false; forwarder.syncSharing(id: sharingID)
 check(forwarder.latestStage == nil && forwarder.handledIDs.isEmpty)
+
+// A startup banner can arrive before the local relay has created its key.
+// The missing key and one failed request must share a single three-attempt budget.
+let startup = root.appendingPathComponent("startup")
+try FileManager.default.createDirectory(at: startup, withIntermediateDirectories: true)
+let key = startup.appendingPathComponent("notification-key")
+let fixtureKey = Data(String(repeating: "k", count: 64).utf8)
+var enabled = true
+let retry = NotificationForwarder(runtime: startup, session: session, retryDelay: 0.04,
+    sharingNow: { sharingTime }, allowed: { enabled }, changed: {})
+retry.syncSharing(id: sharingID)
+let before = FixtureProtocol.posts.count
+let delayed = NotificationReader.opaqueIdentity("delayed")
+retry.observe(fixture("delayed"), selected: true)
+let original = retry.ledger.entry(delayed)!
+check(original.stage == "send_unconfirmed" && original.attempts == 1)
+check(FixtureProtocol.posts.count == before)
+FixtureProtocol.failNextPost()
+try fixtureKey.write(to: key)
+wait { retry.ledger.entry(delayed)?.stage == "dot_notified" }
+check(retry.ledger.entry(delayed)?.attempts == 3)
+let sent = FixtureProtocol.posts.dropFirst(before)
+check(sent.count == 2 && sent.allSatisfy { $0["id"] as? String == original.id })
+check(sent.first?["sharing_id"] as? String != nil && sent.first?["sharing_id"] as? String == sent.last?["sharing_id"] as? String)
+
+// Neither a pause followed by resume nor a new sharing choice may adopt an
+// old retry. Wait through a fresh item's full retry cycle before checking.
+try FileManager.default.removeItem(at: key)
+retry.observe(fixture("paused-before-key"), selected: true)
+enabled = false; retry.syncSharing(id: sharingID)
+enabled = true; retry.syncSharing(id: sharingID)
+retry.observe(fixture("changed-before-key"), selected: true)
+retry.syncSharing(id: UUID().uuidString.lowercased())
+retry.observe(fixture("exhausted"), selected: true)
+let exhausted = NotificationReader.opaqueIdentity("exhausted")
+wait { retry.ledger.entry(exhausted)?.attempts == 3 }
+check(retry.ledger.entry(exhausted)?.stage == "send_unconfirmed")
+for id in ["paused-before-key", "changed-before-key"] {
+    check(retry.ledger.entry(NotificationReader.opaqueIdentity(id))?.attempts == 1)
+}
+try fixtureKey.write(to: key)
+retry.observe(fixture("exhausted"), selected: true)
+retry.observe(fixture("after-recovery"), selected: true)
+wait { retry.ledger.entry(NotificationReader.opaqueIdentity("after-recovery"))?.stage == "dot_notified" }
+RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+check(FixtureProtocol.posts.count == before + 3)
 print("\(count) notification selection/retry/cancellation checks passed")
 }
 }

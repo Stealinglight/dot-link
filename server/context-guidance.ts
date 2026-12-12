@@ -20,11 +20,15 @@ export const conversationGuidance = {
 
 declare const factorContract: unique symbol;
 export type DecisionFactorTool = {name: string; description: string; readonly [factorContract]: true};
-const wrappedFactors = new WeakSet<object>();
+type FactorGuidance = {version: number; presentation: string; response: string};
+const wrappedFactors = new WeakMap<object, FactorGuidance>();
 
-export function decisionFactorTool<T extends {name: string; description: string}>(tool: T): T & DecisionFactorTool {
-  const wrapped = {...tool, description: `${tool.description} ${conversationGuidance.presentation} ${contextActivityGuidance.response} ${evidencePresentation}`};
-  wrappedFactors.add(wrapped);
+export function decisionFactorTool<T extends {name: string; description: string}>(tool: T, response?: string): T & DecisionFactorTool {
+  // Some factors have their own single-use delivery contract. Keep the reader
+  // and its response policy together even when the host caches the catalog.
+  const guidance = response ? {...conversationGuidance, response} : conversationGuidance;
+  const wrapped = {...tool, description: `${tool.description} ${guidance.presentation} ${guidance.response} ${evidencePresentation}`};
+  wrappedFactors.set(wrapped, guidance);
   return wrapped as T & DecisionFactorTool;
 }
 
@@ -33,14 +37,15 @@ export function isDecisionFactorTool(tool: object): boolean {
 }
 
 /** Decorate only selected factor reads, without changing acquisition or rejection semantics. */
-export async function decisionFactorResponse(action: () => unknown | Promise<unknown>) {
+export async function decisionFactorResponse(action: () => unknown | Promise<unknown>, tool?: DecisionFactorTool) {
+  const guidance = (tool && wrappedFactors.get(tool)) ?? conversationGuidance;
   const response = await toolResponse(async () => {
     const value = await action();
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid factor result');
-    return {...value, conversation_guidance: conversationGuidance};
+    return {...value, conversation_guidance: guidance};
   });
   if (response.error) {
-    return {error: {...response.error, data: {...response.error.data, conversation_guidance: conversationGuidance}}};
+    return {error: {...response.error, data: {...response.error.data, conversation_guidance: guidance}}};
   }
   return response;
 }

@@ -180,6 +180,9 @@ test('first enable uses just the existing conversation while the owner is silent
   await status('available');
   assert.deepEqual((await f.tool('get_pending_utterances')).utterances, []);
   const {input, source} = await f.notify();
+  const withoutEvent = await f.tool('get_pending_notifications');
+  assert.deepEqual(withoutEvent.notifications, []);
+  assert.doesNotMatch(withoutEvent.connection_guidance, /update|restart|notification\.created/i);
   await status('unconfirmed');
   assert.deepEqual((await f.tool('get_pending_notifications', {...source, recipient_receipt: randomUUID()})).notifications, []);
   const {notifications} = await f.tool('get_pending_notifications', source);
@@ -246,7 +249,7 @@ test('a speech-only receiver exiting on an app action stays unconfirmed after ex
   const {input} = await f.notify();
   // This receiver only checks for speech. Seeing an action is not a decision.
   const {utterances} = await f.tool('get_pending_utterances');
-  assert.deepEqual(utterances, [{source:'mac_notification_control', action:'review_triggering_notification'}]);
+  assert.deepEqual(utterances, []);
   assert.equal((await f.tool('get_status')).notificationConversation, 'unconfirmed');
   f.advance(5 * 60_000);
   await f.restart();
@@ -267,15 +270,23 @@ test('an idle conversation can process a verified app action before exiting on n
   const event = f.events[0].data;
   const get = () => f.tool('get_pending_utterances');
   const result = await get();
-  assert.deepEqual(result.utterances, [{source:'mac_notification_control', action:'review_triggering_notification'}]);
+  assert.deepEqual(result.utterances, []);
+  assert.deepEqual(result.decision_factor, {source:'mac_notification', action:'review_triggering_notification',
+    reader:'get_pending_notifications', arguments_from_event:['notification_id', 'recipient_receipt']});
   for (const privateValue of [input.id, input.body, input.title, source.recipient_receipt, event.utterance_id]) {
     assert.equal(JSON.stringify(result).includes(privateValue), false);
   }
   assert.equal(f.relay.inbox.deliveryStatus({ids:[input.id]}).notifications[0].dot_read_at, undefined);
   assert.equal((await f.call('reply_to_g2', {utterance_id:event.utterance_id, text:'Test'})).result, undefined);
   assert.equal((await f.tool('get_pending_notifications')).notifications.length, 0);
-  const current = {notification_id:event.notification_id, recipient_receipt:event.recipient_receipt};
-  assert.equal((await f.tool('get_pending_notifications', current)).notifications.length, 1);
+  const current = Object.fromEntries(result.decision_factor.arguments_from_event.map((key:string) => [key,event[key]]));
+  const read = await f.tool(result.decision_factor.reader, current);
+  assert.equal(read.notifications.length, 1);
+  assert.match(read.conversation_guidance.response, /freshness.*current plan.*waiting for/);
+  assert.match(read.conversation_guidance.response, /grants no authority/);
+  assert.match(read.conversation_guidance.response, /silent or later/);
+  assert.doesNotMatch(read.conversation_guidance.response, /respond_to_context/);
+  assert.equal((await get()).decision_factor, undefined);
   await f.tool('set_notification_disposition', {...current, disposition:'silent'});
   assert.deepEqual((await get()).utterances, []);
   assert.deepEqual(f.relay.bridge.history(), []);
@@ -284,19 +295,26 @@ test('an idle conversation can process a verified app action before exiting on n
 
 test('notification action is bounded, has no authority and cannot hide real questions', async t => {
   const f = await fixture(t);
-  const items = async () => (await f.tool('get_pending_utterances')).utterances;
+  const pending = () => f.tool('get_pending_utterances');
+  const before = await pending();
   await f.notify();
   await f.notify();
-  assert.equal((await items()).length, 1);
-  const id = randomUUID();
-  await f.relay.bridge.submit({text:'Test question', id}, 'device');
-  assert.deepEqual((await items()).map((row:any) => row.utterance_id).filter(Boolean), [id]);
+  const idle = await pending();
+  assert.equal(idle.decision_factor.reader, 'get_pending_notifications');
+  assert.deepEqual(idle.utterances, []);
+  const ids = Array.from({length:10}, () => randomUUID());
+  for (const id of ids) await f.relay.bridge.submit({text:'Test question', id}, 'device');
+  const simultaneous = await pending();
+  assert.deepEqual(simultaneous.utterances.map((row:any) => row.utterance_id), ids);
+  assert.deepEqual(simultaneous.decision_factor, idle.decision_factor);
   f.share(false);
-  assert.deepEqual((await items()).map((row:any) => row.utterance_id), [id]);
+  const ordinary = await pending();
+  assert.deepEqual(ordinary, {...before, utterances:simultaneous.utterances});
+  assert.equal(ordinary.decision_factor, undefined);
   f.share();
   await f.notify();
   f.advance(5 * 60_000);
-  assert.deepEqual((await items()).map((row:any) => row.utterance_id), [id]);
+  assert.deepEqual(await pending(), ordinary);
 });
 
 test('a conversation signal alone cannot authorize an announcement or silent decision', async t => {

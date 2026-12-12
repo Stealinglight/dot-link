@@ -121,9 +121,15 @@ final class NotificationForwarder {
             let data = try JSONSerialization.data(withJSONObject: ["version": 1, "id": id, "epoch": epoch, "enabled": enabled, "updatedAt": now * 1000])
             try data.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            if lastSharingWrite?.epoch != epoch { reception = nil; latestObservedID = nil; handledIDs.removeAll() }
+            if lastSharingWrite?.epoch != epoch {
+                if !payloads.isEmpty { cancel() }
+                reception = nil; latestObservedID = nil; handledIDs.removeAll()
+            }
             lastSharingWrite = (id, epoch, enabled, now)
-        } catch { lastSharingWrite = nil; reception = nil }
+        } catch {
+            if !payloads.isEmpty { cancel() }
+            lastSharingWrite = nil; reception = nil
+        }
     }
     private var generation = 0
     private var statusTask: URLSessionDataTask?
@@ -213,8 +219,25 @@ final class NotificationForwarder {
         request.httpBody = try JSONSerialization.data(withJSONObject: object)
         return request
     }
+    private func retryIfAllowed(_ payload: Payload, attempt: Int, generation current: Int) {
+        guard ledger.update(identity: payload.identity, stage: "send_unconfirmed", attempts: attempt),
+              attempt < 3, allowed() else {
+            payloads.removeValue(forKey: payload.identity)
+            return
+        }
+        // Keep only the opaque identity in the timer. Cancelling the queue
+        // releases the content even while a retry is waiting.
+        DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) { [weak self, identity = payload.identity] in
+            guard let self, self.generation == current, let id = self.sharingIntentID else { return }
+            self.syncSharing(id: id)
+            guard let queued = self.payloads[identity] else { return }
+            self.post(queued, attempt: attempt + 1, generation: current)
+        }
+    }
     private func post(_ payload: Payload, attempt: Int, generation current: Int) {
-        guard generation == current, allowed(), ledger.healthy, payloads[payload.identity] != nil else { return }
+        guard generation == current, payloads[payload.identity] != nil else { return }
+        guard allowed(), ledger.healthy, let interval = lastSharingWrite,
+              interval.enabled, interval.epoch == payload.sharingID else { cancel(); return }
         do {
             var object: [String: Any] = ["id": payload.id,
                 "source_app": payload.sourceApp, "title": payload.title, "body": payload.body,
@@ -234,12 +257,7 @@ final class NotificationForwarder {
                         _ = self.ledger.update(identity: payload.identity, stage: stage)
                         self.payloads.removeValue(forKey: payload.identity)
                     } else {
-                        _ = self.ledger.update(identity: payload.identity, stage: "send_unconfirmed")
-                        if attempt < 3, self.allowed() {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + self.retryDelay) { [weak self] in
-                                self?.post(payload, attempt: attempt + 1, generation: current)
-                            }
-                        } else { self.payloads.removeValue(forKey: payload.identity) }
+                        self.retryIfAllowed(payload, attempt: attempt, generation: current)
                     }
                     self.changed()
                     self.refreshStatus()
@@ -247,8 +265,8 @@ final class NotificationForwarder {
             }
             tasks[payload.identity] = task; task.resume()
         } catch {
-            _ = ledger.update(identity: payload.identity, stage: "send_unconfirmed")
-            payloads.removeValue(forKey: payload.identity); changed()
+            retryIfAllowed(payload, attempt: attempt, generation: current)
+            changed()
         }
     }
     private static func stage(_ status: String?) -> String {

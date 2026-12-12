@@ -37,6 +37,9 @@ test('real HTTP listener separates device and MCP credentials and rejects browse
   const initialized = await fetch(base + '/mcp', { ...discovery, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'initialize' }) });
   const initialization = (await initialized.json()).result;
   assert.equal(initialization.protocolVersion, '2025-11-25');
+  assert.deepEqual(metadata.capabilities.events, {});
+  assert.deepEqual(initialization.capabilities.events, {});
+  assert.deepEqual(initialization.capabilities.experimental.events, {});
   assert.deepEqual(initialization.serverInfo, { name: 'even-g2-dot', version });
   assert.equal((await fetch(base + '/mcp', { ...discovery, headers: { ...discovery.headers, Authorization: `Bearer ${tokens.device}` } })).status, 401);
   assert.equal((await fetch(base + '/mcp', { ...discovery, headers: { ...discovery.headers, Origin: 'https://unexpected.example' } })).status, 403);

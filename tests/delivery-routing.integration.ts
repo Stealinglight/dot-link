@@ -418,6 +418,64 @@ test('a signed notification selects one recipient, respects silence/defer and re
   assert.equal((await f.history()).length, 1);
 });
 
+test('renewal preserves pending notifications only for the same verified recipient and never replays a silent probe', async t => {
+  const f = await fixture(t);
+  const epoch = randomUUID();
+  writeFileSync(join(f.directory, 'notification-sharing.json'),
+    JSON.stringify({version: 1, id: randomUUID(), epoch, updatedAt: Date.now(), enabled: true}));
+  const renew = async () => {
+    const response = await f.rpc('events/subscribe', {name: 'notification.created', arguments: scope, ttlMs: 1000,
+      delivery: {mode: 'webhook', url: 'https://callback.example.test/notification.created', secret: 'whsec_' + randomBytes(32).toString('base64')}});
+    assert.ok(response.result, JSON.stringify(response.error));
+  };
+  const observed_at = new Date().toISOString();
+  const submit = async (id = randomUUID()) => {
+    const payload = {id, source_app: 'Fixture Schedule', title: 'Fixture departure', body: 'Test only',
+      observed_at, source_verification: 'synthetic-test-marker', sharing_id: epoch};
+    assert.equal((await f.http('/api/notifications', 'notification', payload)).status, 200);
+    const receipt = f.events.find(e => e.data.notification_id === id)?.data.recipient_receipt;
+    assert.ok(receipt);
+    return {notification_id: id, recipient_receipt: receipt};
+  };
+  const pending = async (params: object) => (await f.result('get_pending_notifications', params)).notifications.map((n: any) => n.notification_id);
+  const original = await submit();
+  await renew();
+  assert.deepEqual(await pending(original), [original.notification_id]);
+  f.advance(1001);
+  assert.deepEqual(await pending(original), []);
+  await renew();
+  assert.deepEqual(await pending(original), [original.notification_id]);
+
+  const probe = await submit();
+  assert.equal(probe.recipient_receipt, original.recipient_receipt);
+  assert.deepEqual(await pending(probe), [probe.notification_id]);
+  await f.result('set_notification_disposition', {...probe, disposition: 'silent'});
+  await renew();
+  await submit(probe.notification_id);
+  const status = await f.http('/api/notifications/status', 'notification', {ids: [probe.notification_id]});
+  assert.equal(status.data.notifications[0].disposition, 'silent');
+  assert.deepEqual(await pending({...probe, include_deferred: true}), []);
+  assert.deepEqual(await f.history(), []);
+
+  f.advance(1001);
+  const other = await f.rpc('events/subscribe', {name: 'notification.created', arguments: scope,
+    delivery: {mode: 'webhook', url: 'https://callback.example.test/replacement', secret: 'whsec_' + randomBytes(32).toString('base64')}});
+  assert.equal(other.error.data.reason, 'subscription_conflict');
+  assert.deepEqual(await pending(original), []);
+  await renew();
+  assert.deepEqual(await pending(original), [original.notification_id]);
+  f.advance(1001);
+  await f.rpc('events/unsubscribe', {name: 'notification.created', arguments: scope,
+    delivery: {mode: 'webhook', url: 'https://callback.example.test/notification.created'}});
+  await f.subscribe('notification.created', 'replacement');
+  const replacement = await submit();
+  assert.notEqual(replacement.recipient_receipt, original.recipient_receipt);
+  assert.deepEqual(await pending(original), []);
+  assert.deepEqual(await pending({...original, recipient_receipt: replacement.recipient_receipt}), []);
+  assert.deepEqual(await pending({recipient_receipt: replacement.recipient_receipt}), [replacement.notification_id]);
+  assert.deepEqual(f.events.map(e => e.data.notification_id), [original.notification_id, probe.notification_id, replacement.notification_id]);
+});
+
 test('a verified callback can resume its unanswered question and deferred notification after its leases lapse', async t => {
   const f = await fixture(t);
   const question = await f.question(), notification = await f.notification();

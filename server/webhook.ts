@@ -129,14 +129,17 @@ export function signingSecret(value: string): string {
 export class WebhookSender {
   private post: Post;
   constructor(post: Post) { this.post = post; }
-  async send(destination: Destination, id: string, payload: unknown): Promise<Delivery> {
+  async send(destination: Destination, id: string, payload: unknown, previousSecret?: string): Promise<Delivery> {
     let body: string;
     let headers: Record<string, string>;
     try {
       body = JSON.stringify(payload);
       if (Buffer.byteLength(body) > 262_144) throw new Error('Event payload too large');
       const now = new Date();
-      const signature = signWebhook(signingSecret(destination.secret), id, now, body);
+      let signature = signWebhook(destination.secret, id, now, body);
+      if (previousSecret !== undefined && previousSecret !== destination.secret) {
+        signature += ' ' + signWebhook(previousSecret, id, now, body);
+      }
       headers = {
         'Content-Type': 'application/json',
         'webhook-id': id, 'webhook-timestamp': String(Math.floor(now.getTime() / 1000)),

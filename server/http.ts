@@ -161,7 +161,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
     let result: unknown;
     switch (method) {
       case 'server/discover': result = { resultType: 'complete', supportedVersions: ['2026-07-28'], capabilities: { tools: {}, events: {} }, serverInfo: { name: 'even-g2-dot', version: packageVersion } }; break;
-      case 'initialize': result = { protocolVersion: '2025-11-25', serverInfo: { name: 'even-g2-dot', version: packageVersion }, capabilities: { tools: {}, experimental: { events: {} } } }; break;
+      case 'initialize': result = { protocolVersion: '2025-11-25', serverInfo: { name: 'even-g2-dot', version: packageVersion }, capabilities: { tools: {}, events: {}, experimental: { events: {} } } }; break;
       case 'ping': result = {}; break;
       case 'events/list': result = { events: [eventDefinition, ...(notifications ? [notificationEvent] : []), ...(locations ? [locationEvent] : []), ...(health ? [healthEvent] : [])] }; break;
       case 'events/subscribe':

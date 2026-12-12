@@ -225,6 +225,12 @@ Sharing starts off. When enabled, readable new notifications—including sender 
 
 If Dot acknowledges the request but notification reception still has not started after two minutes, Dot Link asks the same Dot to check the existing subscription once. If reception still fails, the notification status on the Mac tells you to ask Dot to check the setup. Ask it to check the notification subscription for this connection before making any changes. A working conversation alone does not confirm notification reception.
 
+You can leave notification sharing on when you update or restart your Mac. The Mac keeps the existing receiver and deadline. Starting with the next verified registration or renewal, the default lifetime is 24 hours. A shorter requested lifetime still applies. [ChatGPT automatically renews the subscription](https://developers.openai.com/plugins/build/mcp-events#refresh-a-subscription). New notifications resume after the connection returns if the registration is still valid.
+
+An enabled task can outlast its registration. After expiry, delivery pauses until the receiver registers again. Dot Link asks Dot to renew the same receiver and protects it from replacement by another task during the same sharing choice. If Dot cannot identify that receiver, the request can remain unresolved. On first setup, Dot can establish reception only if it can verify there is no matching task or explicit stop. A reminder never asks for a new task. Restarting the Mac app does not reset the retry limit. Notifications missed during an interruption are not replayed.
+
+Only if the original notification task was permanently deleted and its registration has expired, turn **Share all Mac notifications with Dot** off and back on to allow a new receiver. This starts a new sharing choice. Leave sharing on for normal updates, temporary disconnections and renewals. If several tasks remain, keep them unchanged until the receiver can be identified.
+
 ## Location sharing
 
 Requires Mac 0.4.0 or later and Even 0.2.23 or later.

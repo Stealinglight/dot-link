@@ -7,7 +7,8 @@ const messages = {
   callback_destination_rejected: 'The callback URL is invalid or not allowed. Use an allowed HTTPS callback destination.',
   invalid_signing_secret: 'The webhook signing secret is invalid. Supply a valid webhook signing secret.',
   subscription_conflict: 'Another callback is already subscribed. Keep the existing subscription unless replacing it is intended; unsubscribe it before replacing it.',
-  subscription_changed: 'The subscription was removed while this callback was being verified, so it was not stored. Subscribe again only if reception is still intended.',
+  subscription_changed: 'The subscription was removed or superseded during verification. This request was not stored. Check current reception before trying again.',
+  subscription_expired: 'The requested lifetime elapsed before subscription verification and storage completed. Check current reception and request a fresh lifetime only if still needed.',
 } as const;
 
 export class SubscriptionResponseError extends ToolRejection {

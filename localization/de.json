@@ -339,7 +339,7 @@
   "mac.notifications": "Mitteilungen",
   "mac.notification_status": "Mitteilungsstatus",
   "mac.share_new_notifications_displayed_on_this_mac_with_dot_only_visible_send": "Teilen Sie neue Mitteilungen, die auf diesem Mac angezeigt werden, mit Dot. Es werden nur sichtbare Absendernamen, Titel und Nachrichtentexte verwendet. Ausgeblendete Inhalte werden nicht abgerufen. Unbekannte Quellen oder Absender werden nicht erraten. Die Unterstützung der Mitteilungsformate wird noch geprüft.",
-  "mac.notification_access_help": "Klicken Sie auf „Berechtigungen“ und aktivieren Sie Dot Link unter „Bedienungshilfen“. Fehlt die App in der Liste, fügen Sie Dot Link.app über „+“ hinzu.",
+  "mac.notification_access_help": "Klicken Sie auf „Berechtigungen“ und aktivieren Sie Dot Link unter „Bedienungshilfen“. Fehlt die App in der Liste, fügen Sie Dot Link.app über „+“ hinzu.\nNur wenn Dot Link bereits aktiviert ist und weiterhin fehlenden Zugriff meldet, entfernen Sie die App mit „−“, fügen Sie sie mit „+“ erneut hinzu und aktivieren Sie sie.",
   "mac.move_notifications": "Mitteilungen übernehmen",
   "mac.keep_your_sources_and_pause_setting_the_old_app_closes_after_verificatio": "Quellen und Pauseneinstellung bleiben erhalten. Die alte App wird nach der Prüfung geschlossen.",
   "mac.start_notifications": "Mitteilungen starten",

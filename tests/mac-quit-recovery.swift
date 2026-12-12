@@ -179,6 +179,7 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
                 precondition(title.stringValue == sut.tr(state.titleKey) && !title.stringValue.hasPrefix("mac."))
                 precondition(help.isHidden == (state.helpKey == nil))
                 precondition(help.stringValue.contains("Dot Link.app") == (state == .permission))
+                precondition(help.stringValue.contains("−") == (state == .permission))
                 precondition((state.indicator == .ready) == (state == .ready))
                 for field in [title, help] where !field.isHidden {
                     let bounds = NSRect(x: 0, y: 0, width: field.frame.width, height: 1000)

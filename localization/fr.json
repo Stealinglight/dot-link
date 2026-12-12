@@ -339,7 +339,7 @@
   "mac.notifications": "Notifications",
   "mac.notification_status": "État des notifications",
   "mac.share_new_notifications_displayed_on_this_mac_with_dot_only_visible_send": "Partagez avec Dot les nouvelles notifications affichées sur ce Mac. Seuls les noms d’expéditeur, les titres et le texte visibles sont utilisés ; le contenu masqué n’est pas récupéré. Les sources et expéditeurs inconnus ne sont pas devinés. La prise en charge des formats de notification est en cours de validation.",
-  "mac.notification_access_help": "Cliquez sur Autorisations et activez Dot Link dans Accessibilité. Si l’app ne figure pas dans la liste, cliquez sur + pour ajouter Dot Link.app.",
+  "mac.notification_access_help": "Cliquez sur Autorisations et activez Dot Link dans Accessibilité. Si l’app ne figure pas dans la liste, cliquez sur + pour ajouter Dot Link.app.\nSi Dot Link est déjà activé et signale toujours un accès manquant, retirez-le avec −, ajoutez-le à nouveau avec + et activez-le.",
   "mac.move_notifications": "Transférer les notifications",
   "mac.keep_your_sources_and_pause_setting_the_old_app_closes_after_verificatio": "Vos sources et votre réglage de pause sont conservés. L’ancienne app se fermera après vérification.",
   "mac.start_notifications": "Activer les notifications",

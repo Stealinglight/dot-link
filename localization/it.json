@@ -339,7 +339,7 @@
   "mac.notifications": "Notifiche",
   "mac.notification_status": "Stato delle notifiche",
   "mac.share_new_notifications_displayed_on_this_mac_with_dot_only_visible_send": "Condividi con Dot le nuove notifiche visualizzate su questo Mac. Vengono usati solo i nomi dei mittenti, i titoli e il testo visibili. Il contenuto omesso non viene recuperato. Le fonti e i mittenti sconosciuti non vengono dedotti. La verifica dei formati delle notifiche è in corso.",
-  "mac.notification_access_help": "Fai clic su «Permessi» e attiva Dot Link in Accessibilità. Se non è nell’elenco, fai clic su + per aggiungere Dot Link.app.",
+  "mac.notification_access_help": "Fai clic su «Permessi» e attiva Dot Link in Accessibilità. Se non è nell’elenco, fai clic su + per aggiungere Dot Link.app.\nSolo se Dot Link è già attivo e continua a segnalare che manca il permesso, rimuovilo con −, aggiungilo di nuovo con + e attivalo.",
   "mac.move_notifications": "Trasferisci notifiche",
   "mac.keep_your_sources_and_pause_setting_the_old_app_closes_after_verificatio": "Mantieni le fonti e l’impostazione di pausa. La vecchia app si chiuderà dopo la verifica.",
   "mac.start_notifications": "Avvia notifiche",

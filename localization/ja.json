@@ -339,7 +339,7 @@
   "mac.notifications": "通知設定",
   "mac.notification_status": "通知の状態",
   "mac.share_new_notifications_displayed_on_this_mac_with_dot_only_visible_send": "Macに表示される新着通知をDotへ共有します。送信者名・見出し・本文は通知に表示された範囲だけを扱い、省略された内容は取得しません。通知元や送信者を特定できない場合は推測しません。読み取り可能な通知形式を検証中です。",
-  "mac.notification_access_help": "「権限設定」からアクセシビリティを開き、Dot Linkをオンにしてください。一覧にない場合は「＋」でDot Link.appを追加してください。",
+  "mac.notification_access_help": "「権限設定」からアクセシビリティを開き、Dot Linkをオンにしてください。一覧にない場合は「＋」でDot Link.appを追加してください。\nDot Linkがすでにオンでも「アクセシビリティの許可が必要です」と表示される場合に限り、「−」で削除し、「＋」で追加し直してオンにしてください。",
   "mac.move_notifications": "通知を引き継ぐ",
   "mac.keep_your_sources_and_pause_setting_the_old_app_closes_after_verificatio": "対象と一時停止の設定を引き継ぎ、確認後に旧アプリを終了します。",
   "mac.start_notifications": "通知を開始",

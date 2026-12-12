@@ -339,7 +339,7 @@
   "mac.notifications": "알림",
   "mac.notification_status": "알림 상태",
   "mac.share_new_notifications_displayed_on_this_mac_with_dot_only_visible_send": "이 Mac에 표시되는 새 알림을 Dot과 공유합니다. 표시된 발신자 이름, 제목, 본문만 사용하며 생략된 내용은 가져오지 않습니다. 알 수 없는 출처와 발신자는 추측하지 않습니다. 읽을 수 있는 알림 형식을 검증 중입니다.",
-  "mac.notification_access_help": "권한에서 손쉬운 사용을 열고 Dot Link를 켜세요. 목록에 없으면 +를 눌러 Dot Link.app을 추가하세요.",
+  "mac.notification_access_help": "권한에서 손쉬운 사용을 열고 Dot Link를 켜세요. 목록에 없으면 +를 눌러 Dot Link.app을 추가하세요.\nDot Link가 이미 켜져 있는데도 권한이 필요하다고 표시될 때만 −를 눌러 목록에서 제거한 뒤 +를 눌러 다시 추가하고 켜세요.",
   "mac.move_notifications": "알림 이전",
   "mac.keep_your_sources_and_pause_setting_the_old_app_closes_after_verificatio": "알림 출처와 일시 정지 설정을 유지합니다. 확인 후 기존 앱을 종료합니다.",
   "mac.start_notifications": "알림 시작",

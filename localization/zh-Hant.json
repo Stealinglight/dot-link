@@ -339,7 +339,7 @@
   "mac.notifications": "通知",
   "mac.notification_status": "通知狀態",
   "mac.share_new_notifications_displayed_on_this_mac_with_dot_only_visible_send": "將此 Mac 顯示的新通知分享給 Dot。僅使用畫面上可見的寄件者名稱、標題及訊息文字，不會取得省略的內容，也不會推測未知來源或寄件者。通知格式仍在驗證中。",
-  "mac.notification_access_help": "從「權限」開啟「輔助使用」，然後啟用 Dot Link。如果列表中沒有 Dot Link，請按一下「＋」加入 Dot Link.app。",
+  "mac.notification_access_help": "從「權限」開啟「輔助使用」，然後啟用 Dot Link。如果列表中沒有 Dot Link，請按一下「＋」加入 Dot Link.app。\n只有在 Dot Link 已啟用卻仍提示需要輔助使用權限時，才用「−」將其從列表移除，再用「＋」重新加入並啟用。",
   "mac.move_notifications": "移轉通知功能",
   "mac.keep_your_sources_and_pause_setting_the_old_app_closes_after_verificatio": "保留通知來源和暫停設定。驗證完成後會關閉舊版 App。",
   "mac.start_notifications": "啟動通知功能",

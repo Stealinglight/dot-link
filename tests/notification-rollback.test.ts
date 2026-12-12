@@ -54,7 +54,7 @@ async function fixture(t: TestContext) {
     delivery:{mode:'webhook', url:'https://callback.example.test/voice', secret:'whsec_' + randomBytes(32).toString('base64')}});
   inbox.connectConversation(bridge);
   return {
-    read, get inbox() { return inbox; },
+    read, events, now, get inbox() { return inbox; },
     restart(state: unknown = read()) {
       inbox.close();
       write(state);
@@ -72,6 +72,40 @@ async function fixture(t: TestContext) {
     },
   };
 }
+
+test('a migration probe and its retries stay local even when a verified conversation can receive notifications', async t => {
+  const f = await fixture(t);
+  const probe = {local_probe:true, id:randomUUID(), source_app:'Dot Notification Lab', title:'DOT-LAB-12ABCDEF',
+    observed_at:new Date(f.now).toISOString(), source_verification:'synthetic-test-marker'};
+  const state = f.read();
+  assert.equal(f.inbox.status().notificationReception, 'conversation');
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(await f.inbox.submit(probe), {notification_id:probe.id, status:'local_probe'});
+    assert.deepEqual(f.read(), state);
+    assert.equal(f.inbox.conversationAction(), undefined);
+    assert.equal(f.inbox.status().notificationConversation, 'available');
+    assert.deepEqual(f.inbox.pending({notification_id:probe.id}).notifications, []);
+    assert.deepEqual(f.inbox.deliveryStatus({ids:[probe.id]}).notifications, [{id:probe.id,status:'unknown'}]);
+    await assert.rejects(f.inbox.decide({notification_id:probe.id, disposition:'silent'}), {reason:'notification_unknown'});
+    f.restart();
+  }
+  assert.deepEqual(f.events, []);
+  await f.notify();
+  assert.equal(f.events.length, 1);
+});
+
+test('only a fixed legacy Lab probe may use the active connection without an epoch', async t => {
+  const f = await fixture(t);
+  const probe = {id:randomUUID(), source_app:'Dot Notification Lab', title:'DOT-LAB-12ABCDEF',
+    observed_at:new Date(f.now).toISOString(), source_verification:'synthetic-test-marker',
+    body:'通知の読み取りテスト 1。選択・検知後にDotへ自動送信します。'};
+  for (const changes of [{body:'Private content'}, {sharing_id:randomUUID()}, {source_verification:'accessibility'}]) {
+    await assert.rejects(f.inbox.submit({...probe, ...changes}), /sharing is stopped/);
+  }
+  assert.deepEqual(f.events, []);
+  assert.deepEqual(await f.inbox.submit(probe), {notification_id:probe.id, status:'accepted'});
+  assert.equal(f.events.length, 1);
+});
 
 test('a relay restart preserves the one-item grant and the strict 0.6.6 item format', async t => {
   const f = await fixture(t);

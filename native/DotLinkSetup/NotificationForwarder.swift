@@ -31,7 +31,8 @@ enum NotificationStatus: String, CaseIterable {
 
     static func resolve(suspended: Bool, migrating: Bool, migrationRequested: Bool, paused: Bool,
                         sharing: Bool, trusted: Bool, observing: Bool, ledgerHealthy: Bool,
-                        reception: NotificationReception?) -> Self {
+                        reception: NotificationReception?, bridgeUnavailable: Bool = false) -> Self {
+        if bridgeUnavailable && sharing && !paused { return .conversationUnavailable }
         if suspended { return .paused }
         if migrating { return migrationRequested && !trusted ? .permission : .migration }
         if !sharing { return .sharingOff }
@@ -111,13 +112,18 @@ final class NotificationForwarder {
             let data = try JSONSerialization.data(withJSONObject: ["version": 1, "id": id, "epoch": epoch, "enabled": enabled, "updatedAt": now * 1000])
             try data.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            if lastSharingWrite?.epoch != epoch { reception = nil; latestObservedID = nil }
+            if lastSharingWrite?.epoch != epoch { reception = nil; latestObservedID = nil; handledIDs.removeAll() }
             lastSharingWrite = (id, epoch, enabled, now)
         } catch { lastSharingWrite = nil; reception = nil }
     }
     private var generation = 0
     private var statusTask: URLSessionDataTask?
     private var latestObservedID: String?
+    private(set) var handledIDs = Set<String>()
+    var latestStage: String? {
+        guard let latestObservedID else { return nil }
+        return ledger.entries.last { $0.id == latestObservedID }?.stage
+    }
     private(set) var extractionEvents: [ExtractionEvent] = []
     private(set) var reception: NotificationReception?
     var subscriptionReady: Bool? { reception?.subscribed }
@@ -128,11 +134,13 @@ final class NotificationForwarder {
         ledger = NotificationDeliveryLedger(url: runtime.appendingPathComponent("notification-menu-unified/delivery-ledger.json"))
     }
     func baseline(_ extractions: [NotificationExtraction]) {
+        ledger.noteVisible(extractions)
         for value in extractions {
             if let identity = value.identity { _ = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "baseline") }
         }
     }
     func observe(_ extractions: [NotificationExtraction], selected: Bool) {
+        ledger.noteVisible(extractions)
         // The event may wake an idle app before its health timer runs. Refresh
         // before capturing the interval; retries must keep that captured ID.
         if selected, allowed(), let id = sharingIntentID { syncSharing(id: id) }
@@ -233,6 +241,15 @@ final class NotificationForwarder {
         default: return "relay_received"
         }
     }
+    // A reserved chat handoff might never be claimed. Neither reservation nor
+    // the webhook acknowledgement proves Dot read and handled the item.
+    private static func handledID(_ record: [String: Any]) -> String? {
+        guard record["dot_read_at"] is String,
+              record["decided_at"] is String || record["announced_at"] is String ||
+              (record["status"] as? String == "chat_handoff" && record["chat_claimed"] as? Bool == true)
+        else { return nil }
+        return record["id"] as? String
+    }
     func refreshStatus() {
         guard statusTask == nil else { return }
         let epoch = lastSharingWrite?.epoch
@@ -254,10 +271,8 @@ final class NotificationForwarder {
                     if let epoch, self.lastSharingWrite?.epoch == epoch {
                         // A poll can race a new post. Never show the preceding
                         // item's confirmation while the newer one is outstanding.
-                        if let latest = self.latestObservedID, !records.contains(where: {
-                            $0["id"] as? String == latest && $0["dot_read_at"] is String &&
-                            ($0["decided_at"] is String || $0["announced_at"] is String || $0["status"] as? String == "chat_handoff")
-                        }) { reception.waitForLatest() }
+                        self.handledIDs = Set(records.compactMap(Self.handledID))
+                        if let latest = self.latestObservedID, !self.handledIDs.contains(latest) { reception.waitForLatest() }
                         self.reception = reception
                     }
                     for record in records {

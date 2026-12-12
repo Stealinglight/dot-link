@@ -87,6 +87,8 @@ func status(_ reception: NotificationReception?, suspended: Bool = false, migrat
 }
 let confirmed = forwarder.reception
 check(status(confirmed) == .latestConfirmed)
+check(NotificationStatus.resolve(suspended:true, migrating:false, migrationRequested:false, paused:false,
+    sharing:true, trusted:true, observing:false, ledgerHealthy:true, reception:confirmed, bridgeUnavailable:true) == .conversationUnavailable)
 check(status(confirmed, sharing: false) == .sharingOff)
 check(status(confirmed, paused: true) == .paused)
 check(status(confirmed, trusted: false) == .permission)
@@ -249,10 +251,28 @@ let newestID = forwarder.ledger.entry(newest)!.id
 FixtureProtocol.confirm([record(newestID, decided: false)])
 wait { forwarder.refreshStatus(); return forwarder.ledger.entry(newest)?.stage == "dot_read" }
 check(status(forwarder.reception) == .latestUnconfirmed)
+check(forwarder.latestStage == "dot_read")
+var handoff = record(newestID, decided: false)
+handoff["status"] = "chat_handoff"
+FixtureProtocol.confirm([handoff])
+var checkedPending = false
+onChange = { checkedPending = true }
+forwarder.refreshStatus()
+wait { checkedPending }
+check(!forwarder.handledIDs.contains(newestID))
+check(status(forwarder.reception) == .latestUnconfirmed)
+handoff["chat_claimed"] = true
+FixtureProtocol.confirm([handoff])
+wait { forwarder.refreshStatus(); return forwarder.handledIDs.contains(newestID) }
+check(status(forwarder.reception) == .latestConfirmed)
+onChange = {}
 FixtureProtocol.confirm([record(newestID, decided: true)])
 wait { forwarder.refreshStatus(); return forwarder.ledger.entry(newest)?.stage == "dot_silent" }
 check(status(forwarder.reception) == .latestConfirmed)
 check(forwarder.subscriptionReady == true)
+check(forwarder.latestStage == "dot_silent")
+allowed = false; forwarder.syncSharing(id: sharingID)
+check(forwarder.latestStage == nil && forwarder.handledIDs.isEmpty)
 print("\(count) notification selection/retry/cancellation checks passed")
 }
 }

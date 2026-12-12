@@ -61,6 +61,75 @@ let saved = try String(contentsOf: url, encoding: .utf8)
 check(!saved.contains("Fixture sender")); check(!saved.contains("same body"))
 let permissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as! NSNumber
 check(permissions.intValue & 0o777 == 0o600)
+
+// Start from an existing full installation, without 4,096 separate disk writes.
+let full = (0..<4096).map { index in
+    NotificationDeliveryLedger.Entry(identity: NotificationReader.opaqueIdentity("banner-\(index)"),
+        id: UUID().uuidString.lowercased(), observedAt: Double(index), stage: "dot_silent", attempts: 1)
+}
+func loadFixture(_ entries: [NotificationDeliveryLedger.Entry]) throws -> NotificationDeliveryLedger {
+    try JSONEncoder().encode(entries).write(to: url, options: .atomic)
+    return NotificationDeliveryLedger(url: url)
+}
+var old = full
+old[0].stage = "posting"
+old[1].stage = "queued"
+old[2].stage = "send_unconfirmed"
+old[3].stage = "baseline"
+let rolling = try loadFixture(old)
+check(rolling.healthy)
+let current = NotificationReader.extract(fixture("new-banner"))[0]
+let visible = NotificationReader.extract(fixture("banner-4"))[0]
+let previous = NotificationReader.extract(fixture("banner-3"))[0]
+rolling.noteVisible([previous])
+// Exercise different window order on consecutive ten-window passes.
+for _ in 0..<18 { rolling.noteVisible([]) }
+rolling.noteVisible([current, visible])
+check(rolling.reserve(identity: visible.identity!, at: 5000) == nil)
+let next = rolling.reserve(identity: current.identity!, at: 5001)!
+check(rolling.healthy && rolling.entries.count == 4096)
+check(rolling.entry(old[5].identity) == nil)
+for index in 0...4 { check(rolling.entry(old[index].identity)?.id == old[index].id) }
+check(rolling.reserve(identity: previous.identity!, at: 5002) == nil)
+check(rolling.reserve(identity: visible.identity!, at: 5003) == nil)
+let reopened = NotificationDeliveryLedger(url: url)
+reopened.noteVisible([previous, visible])
+check(reopened.healthy && reopened.entries.count == 4096)
+check(reopened.entry(next.identity)?.id == next.id)
+check(reopened.entry(next.identity)?.stage == "send_unconfirmed")
+for index in 0...2 {
+    check(reopened.entry(old[index].identity)?.stage == "send_unconfirmed")
+    check(reopened.reserve(identity: old[index].identity, at: 5004) == nil)
+}
+check(reopened.reserve(identity: next.identity, at: 5005) == nil)
+check(reopened.reserve(identity: visible.identity!, at: 5006) == nil)
+check(reopened.reserve(identity: NotificationReader.opaqueIdentity("after-restart"), at: 5007) != nil)
+check(reopened.healthy && reopened.entries.count == 4096)
+check(reopened.reserve(identity: previous.identity!, at: 5008) == nil)
+check(reopened.reserve(identity: visible.identity!, at: 5009) == nil)
+let rotatedData = try String(contentsOf: url, encoding: .utf8)
+check(!rotatedData.contains("new-banner") && !rotatedData.contains("Fixture sender") && !rotatedData.contains("same body"))
+let rotatedPermissions = try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as! NSNumber
+check(rotatedPermissions.intValue & 0o777 == 0o600)
+
+// A long stretch of excluded items must not evict the relay's current receipts.
+var excluded = full
+for index in 100..<excluded.count { excluded[index].stage = "excluded" }
+let excludedLedger = try loadFixture(excluded)
+check(excludedLedger.reserve(identity: current.identity!, at: 6000) != nil)
+check(excludedLedger.entry(excluded[0].identity)?.id == excluded[0].id)
+check(excludedLedger.entry(excluded[100].identity) == nil)
+
+// If there is no safe slot, leave the original file intact and don't send.
+var busy = full
+for index in busy.indices { busy[index].stage = "send_unconfirmed" }
+let blocked = try loadFixture(busy)
+let before = try Data(contentsOf: url)
+check(blocked.reserve(identity: current.identity!, at: 7000) == nil)
+check(!blocked.healthy && blocked.entries.count == 4096)
+check((try? Data(contentsOf: url)) == before)
+let oversized = try loadFixture(full + [next])
+check(!oversized.healthy)
 try Data("invalid".utf8).write(to: url)
 let corrupt = NotificationDeliveryLedger(url: url)
 check(!corrupt.healthy); check(corrupt.reserve(identity: a.identity!, at: 4) == nil)

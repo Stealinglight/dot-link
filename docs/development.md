@@ -343,7 +343,18 @@ OS registration, body match and selection at detection remain required.
 Text-only diagnostics from older builds cannot authorize migration: rerun the
 notification test in the current installed app. A migration probe uses its direct
 receipt path even if notification sharing was already enabled, and is excluded
-from the general delivery ledger to prevent duplicate forwarding.
+from the general delivery ledger to prevent duplicate forwarding. The Mac checks
+the synthetic text locally. Its body-free local probe requires a matching ID and
+a `local_probe` result from the authenticated relay. It never wakes Dot. A shared
+test outside migration goes through the ordinary per-item checks.
+
+With conversation delivery, the Mac keeps the current sharing state separate
+from the latest decision. A reserved chat handoff still needs a claim. Even a
+claim does not prove the chat displayed a message. On startup the same saved
+sharing choice starts a new interval. A previous decision cannot confirm the
+next item. Test a clean first enable and a restart through the native controls
+as well as the relay. The MCP discovery instructions describe the call order
+for supported receivers. They cannot replace a host's stored task instructions.
 
 ### Review input bounds
 

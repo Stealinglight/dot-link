@@ -122,6 +122,44 @@ async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') 
     async restart() { relay.close(); relay = start(); relay.inbox.connectConversation(relay.bridge); await setImmediate(); }};
 }
 
+test('discovery describes the notification workflow only on the shared connection', async t => {
+  const f = await fixture(t, 'registered');
+  const read = async () => (await Promise.all(['initialize', 'server/discover'].map(method => f.request(method))))
+    .map(response => response.result.instructions);
+  assert.deepEqual(await read(), [undefined, undefined]);
+  await f.restart();
+  const [instructions, discovery] = await read();
+  assert.equal(discovery, instructions);
+  assert.ok(instructions.length <= 512);
+  assert.match(instructions, /verified utterance.created.*source=mac_notification.*get_pending_notifications.*notification_id and recipient_receipt/);
+  assert.match(instructions, /announce_notification_to_g2 or set_notification_disposition/);
+  await f.notify();
+  assert.deepEqual(await read(), [instructions, instructions]);
+});
+
+test('a native restart preserves the sharing choice but fences old items and confirmation', async t => {
+  const f = await fixture(t, 'registered');
+  f.expireLegacy();
+  await f.restart();
+  const prior = await f.notify();
+  await f.tool('get_pending_notifications', prior.source);
+  await f.tool('set_notification_disposition', {...prior.source, disposition:'later'});
+  assert.equal((await f.tool('get_status')).notificationConversation, 'confirmed');
+  // The Mac keeps its intent ID. Its first heartbeat starts a new sharing epoch.
+  f.share(false);
+  await f.restart();
+  f.share();
+  assert.notEqual(f.item().sharing_id, prior.input.sharing_id);
+  assert.equal((await f.tool('get_status')).notificationConversation, 'available');
+  assert.deepEqual((await f.tool('get_pending_notifications', {...prior.source, include_deferred:true})).notifications, []);
+  const fresh = await f.notify();
+  assert.equal((await f.tool('get_status')).notificationConversation, 'unconfirmed');
+  assert.equal((await f.tool('get_pending_notifications', fresh.source)).notifications.length, 1);
+  await f.tool('set_notification_disposition', {...fresh.source, disposition:'silent'});
+  assert.equal((await f.tool('get_status')).notificationConversation, 'confirmed');
+  assert.equal(f.events.length, 2);
+});
+
 test('first enable uses just the existing conversation while the owner is silent', async t => {
   const f = await fixture(t);
   assert.deepEqual(f.events, []);
@@ -232,11 +270,16 @@ test('a read conversation notification authorizes one owner chat announcement ac
   assert.equal(handoff.destination, 'owner_chat');
   assert.equal(handoff.action, 'claim_owner_chat_delivery');
   assert.equal((await f.tool('get_status')).notificationConversation, 'unconfirmed');
+  const local = () => f.relay.inbox.deliveryStatus({ids:[input.id]}).notifications[0];
+  assert.equal(local().status, 'chat_handoff');
+  assert.equal(local().chat_claimed, undefined);
   const claim = () => f.tool('claim_owner_chat_delivery', {receipt: handoff.receipt});
   const granted = await claim();
   assert.equal(granted.action, 'send_once_in_existing_owner_chat');
   assert.equal(granted.text, announcement.text);
   assert.equal(granted.native_delivery_confirmed, false);
+  assert.equal(local().chat_claimed, true);
+  assert.equal(local().client_response_at, undefined);
   assert.equal((await f.tool('get_status')).notificationConversation, 'confirmed');
   await f.restart();
   assert.equal((await claim()).action, 'do_not_resend');

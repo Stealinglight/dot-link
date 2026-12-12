@@ -31,7 +31,7 @@ After setup, you choose what Dot can use. Each option can be turned off again at
 | Recent places | Up to seven days of places and movement | Even: **Sharing settings → Remember recent places** | [Remember recent places](#remember-recent-places) |
 | History | Saved records to look back on, for the period you choose | Even: **Sharing settings → History** | [Looking back with Dot](#looking-back-with-dot) |
 | Weather | Forecasts and nearby rain estimates | Even: **Sharing settings → Weather context** | [Weather](#optional-weather-context) |
-| Mac notifications | New notifications on your Mac | Mac: **Permissions**, then **Share all Mac notifications with Dot** | [Mac notifications](#mac-notifications) |
+| Mac notifications | New notifications on your Mac | Mac: **Share all Mac notifications with Dot** and allow Accessibility if prompted | [Mac notifications](#mac-notifications) |
 | SwitchBot | Readings from your SwitchBot devices, and control of supported ones | Mac: **Connections → SwitchBot**, then Even: **Sharing settings → SwitchBot** | [SwitchBot](#optional-switchbot-context) |
 | Polar health | Sleep, activity, heart rate and recovery from Polar | Mac: **Healthcare settings → Connect Polar**, then Even: **Sharing settings → Health context** | [Polar health](#polar-health-context) |
 
@@ -219,7 +219,7 @@ For **read-aloud**, use the switch in the Even companion. It starts OFF on first
 
 If Dot chooses to tell you about a shared notification, it uses the same G2 or Dot chat destination as a conversation message. A notification Dot marks silent stays silent. A deferred notification can be reconsidered later.
 
-In the Mac app, choose **Permissions**, add the installed Dot Link.app under macOS **Accessibility**, and enable access. Then turn on **Share all Mac notifications with Dot**. Dot Link uses your existing connection to Dot. You can tell Dot which notifications you want to hear about. There is no separate notification task to set up or renew.
+In the Mac app, turn on **Share all Mac notifications with Dot**. If **Accessibility access needed** appears, choose **Permissions** and enable Dot Link under macOS **Accessibility**. Add the installed Dot Link.app if it is missing. New installations start monitoring when you enable sharing and access is available. If you previously paused notifications, **Start notifications** resumes them. Dot Link uses your existing connection to Dot. You can tell Dot which notifications you want to hear about. There is no separate notification task to set up or renew.
 
 **Known limitation for existing connections.** Some saved instructions tell Dot to finish when there are no unanswered questions. Dot can receive a notification signal and stop before reading the item. The Mac then shows the latest notification as unconfirmed. Updating the Mac app does not rewrite those instructions. Leave working Accessibility access in place.
 
@@ -227,7 +227,9 @@ Sharing starts off. When enabled, Dot can read visible sender names, headings an
 
 Leave sharing on during normal updates and restarts. Dot Link checks that the same Dot is connected before sharing. When updating from an earlier version it uses saved evidence to identify that Dot. During a temporary outage, leave your settings alone. If the app says it cannot verify that this is the same Dot, sharing is blocked to protect your notifications. Only if you want to share with the currently connected Dot, turn notification sharing off and back on to make a new choice. A disconnected Mac may miss notifications. Missed items are not replayed.
 
-The Mac menu and settings show whether sharing is off, monitoring is paused, access is missing or the connection cannot be verified. When the connection is available, the Mac waits for a new notification. Forwarding one does not confirm Dot handled it. Confirmation for the latest item means Dot read it and chose to announce, defer or stay silent. It does not prove an announcement appeared on your glasses.
+The Mac menu and settings show whether sharing is off, monitoring is paused, access is missing or the connection cannot be verified. The current sharing state appears separately from Dot’s decision on the latest notification. After a restart the Mac waits for a new notification. A forwarded item stays unconfirmed until Dot reads it and chooses to announce, defer or stay silent. A confirmed decision does not prove an announcement appeared in chat or on your glasses.
+
+**Send test notification** checks whether this Mac detects the example. It requires permission for Dot Link to show notifications in macOS. When sharing is active, the test also shows whether Dot handled that example. Local detection alone does not confirm Dot received it. The test never turns sharing on.
 
 Turning sharing off, pausing collection or removing Accessibility access stops new sharing. An unexpected app exit ends intake within 30 seconds. Stopping notifications leaves conversation and other sharing choices alone. Dot Link preserves an explicit reception stop from an earlier version until you choose to enable sharing again.
 

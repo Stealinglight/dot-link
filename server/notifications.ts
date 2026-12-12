@@ -37,6 +37,18 @@ export const notificationInput = z.object({
   source_verification: z.enum(['synthetic-test-marker', 'accessibility']),
   sharing_id: z.string().uuid().optional(),
 }).strict();
+// The Mac checks the displayed body locally. A direct probe tests only the
+// authenticated local relay, even if sharing resumes while it is in flight.
+const labMarker = notificationInput.pick({id:true, observed_at:true}).extend({
+  source_verification:z.literal('synthetic-test-marker'), source_app:z.literal('Dot Notification Lab'),
+  title:z.string().regex(/^DOT-LAB-[A-F0-9]{8}$/),
+});
+const localProbe = labMarker.extend({local_probe:z.literal(true)});
+// The old standalone Lab and the explicit development forwarder sent a
+// fixed Japanese body without the local_probe flag or a sharing epoch.
+const legacyProbe = labMarker.extend({
+  body:z.string().regex(/^通知の読み取りテスト [1-9]\d{0,18}。(?:外部への送信はありません|選択・検知後にDotへ自動送信します)。$/),
+});
 const record = notificationInput.omit({sharing_id: true}).extend({
   status: z.enum(['pending', 'accepted', 'failed', 'announced']),
   announcement: z.string().optional(), announced_at: z.string().datetime().optional(),
@@ -312,9 +324,7 @@ export class NotificationInbox {
     const sub = this.active();
     if (!sub) return false;
     if (!n.audience) return originalId === n.id && !!sub.receipt && this.state.legacyRecipient === sub.receipt && (!receipt || receipt === sub.receipt);
-    const diagnostic = n.source_verification === 'synthetic-test-marker' && n.source_app === 'Dot Notification Lab' &&
-      /^DOT-LAB-[A-F0-9]{8}$/.test(n.title) && !n.sharing_epoch && Date.parse(n.received_at ?? '') + 30 * 60_000 > this.now();
-    return !!receipt && n.audience === receipt && sub.receipt === receipt && (this.sharingAllowed(n.sharing_epoch) || diagnostic);
+    return !!receipt && n.audience === receipt && sub.receipt === receipt && this.sharingAllowed(n.sharing_epoch);
   }
   // One type-only hint for the legacy input envelope, never an item list.
   // Bound its lifetime even if an old receiver exits without processing it.
@@ -408,7 +418,9 @@ export class NotificationInbox {
     } : undefined;
     return { ...this.status(), ...(notificationLease ? {notificationLease} : {}), notifications: ids.map(id => {
       const n = this.state.notifications.find(item => item.id === id);
-      return n ? { id: n.id, status: this.routing?.find('notification',n.id) ? 'chat_handoff' : n.status, received_at: n.received_at,
+      const handoff = n && this.routing?.find('notification', n.id);
+      return n ? { id: n.id, status: handoff ? 'chat_handoff' : n.status, received_at: n.received_at,
+        chat_claimed: handoff?.claimed || undefined,
         dot_read_at: n.dot_read_at, announced_at: n.announced_at, disposition: n.disposition, decided_at: n.decided_at,
         client_response_at: n.client_response_at } : { id, status: 'unknown' };
     }) };
@@ -544,7 +556,15 @@ export class NotificationInbox {
       return {};
     });
   }
+  private probeReceipt(probe: {id:string; observed_at:string}) {
+    const age = this.now() - Date.parse(probe.observed_at);
+    if (!(age >= 0 && age < 120_000)) throw new Error('Stale notification probe');
+    return {notification_id:probe.id, status:'local_probe' as const};
+  }
   async submit(input: unknown) {
+    if (input && typeof input === 'object' && 'local_probe' in input) {
+      return this.probeReceipt(localProbe.parse(input));
+    }
     // Keep the previous outcome of waiting for an in-flight first subscription,
     // without ever waiting behind verification while a subscription is active.
     if (!this.active() && this.subscribing.size) await Promise.allSettled([...this.subscribing]);
@@ -552,18 +572,16 @@ export class NotificationInbox {
       // Admission metadata is transport-only. Keep the saved notification format
       // readable by the previous app during a verified update rollback.
       const {sharing_id: sharingID, ...p} = notificationInput.parse(input);
+      const diagnostic = p.source_verification === 'synthetic-test-marker' && legacyProbe.safeParse(input).success;
+      const control = this.sharingControl();
+      if (diagnostic && !control) return this.probeReceipt(p);
       const existing = this.state.notifications.find(n => n.id === p.id);
       if (existing) {
         const original = notificationInput.omit({sharing_id:true}).strip().parse(existing);
         if (JSON.stringify(original) !== JSON.stringify(p)) throw new Error('Notification ID conflicts');
         return { notification_id: existing.id, status: existing.status };
       }
-      // Native diagnostic probes may omit the epoch. The conversation route
-      // still requires active sharing and the verified recipient below. Only the
-      // legacy standalone transport allowed a probe while sharing was off.
-      const diagnostic = p.source_verification === 'synthetic-test-marker' && p.source_app === 'Dot Notification Lab' && /^DOT-LAB-[A-F0-9]{8}$/.test(p.title);
-      const control = this.sharingControl();
-      if (this.state.sharingManaged && (!control || control.epoch !== sharingID) && !diagnostic) {
+      if (this.state.sharingManaged && (!control || (!diagnostic && control.epoch !== sharingID))) {
         throw new Error('Notification sharing is stopped; nothing sent');
       }
       if (this.bridge) {
@@ -586,7 +604,7 @@ export class NotificationInbox {
       if (!sub) throw new Error('No notification subscription; nothing sent');
       const audience = this.routing ? sub.receipt ?? randomUUID() : undefined;
       const n: State['notifications'][number] = { ...p, status: 'pending', received_at: new Date(this.now()).toISOString(),
-        ...(audience ? {audience,sharing_epoch:sharingID} : {}) };
+        ...(audience ? {audience,sharing_epoch:sharingID ?? control?.epoch} : {}) };
       // A new share can deliver and expire before the next heartbeat. Commit
       // its binding with the item, before sending anything to the receiver.
       const sharingChoice = !diagnostic && control ? control.id : sub.sharingChoice;

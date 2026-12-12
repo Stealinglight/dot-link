@@ -22,9 +22,22 @@ extension NotificationStatus {
         case .ready: return "mac.notification_reception_ready"
         case .recipientMismatch: return "mac.notification_recipient_mismatch"
         case .conversationUnavailable: return "mac.notification_conversation_unavailable"
+        case .waitingForNotification, .latestUnconfirmed, .latestConfirmed: return "mac.notification_sharing_active"
+        }
+    }
+
+    func latestKey(stage: String?) -> String? {
+        switch self {
         case .waitingForNotification: return "mac.notification_waiting_for_next"
-        case .latestUnconfirmed: return "mac.notification_latest_unconfirmed"
-        case .latestConfirmed: return "mac.notification_latest_confirmed"
+        case .latestUnconfirmed:
+            return stage == "dot_delivery_failed" ? "mac.notification_latest_failed" : "mac.notification_latest_unconfirmed"
+        case .latestConfirmed:
+            switch stage {
+            case "dot_silent": return "mac.notification_latest_silent"
+            case "dot_deferred": return "mac.notification_latest_later"
+            default: return "mac.notification_latest_confirmed"
+            }
+        default: return nil
         }
     }
 
@@ -56,8 +69,13 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
     let connectionLabel = NSTextField(wrappingLabelWithString: "")
     let connectionStatusIcon = NSImageView()
     private(set) weak var statusHelp: NSTextField?
-    var tailscaleButton: NSButton!
-    let pauseItem = NSMenuItem(title: "", action: #selector(togglePause), keyEquivalent: "")
+    private(set) weak var latestLabel: NSTextField?
+    private(set) weak var testLabel: NSTextField?
+    private(set) weak var permissionButton: NSButton?
+    private(set) weak var pauseButton: NSButton?
+    private weak var testButton: NSButton?
+    private weak var batchButton: NSButton?
+    private var testError: LocalizedMessage?
     let results = NSTextView()
     let apps = NotificationSourcesStack()
     var selected = Set<String>()
@@ -65,6 +83,7 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
     var sharingIntentID = UUID().uuidString.lowercased()
     var paused = true
     var relaySuspended = false
+    private(set) var bridgeUnavailable = false
     var forwardingTasks: [String: URLSessionDataTask] = [:]
     var activityGeneration = 0
     var observer: AXObserver?
@@ -80,8 +99,6 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
     var appNames: [String] = []
     var notificationPermission = "確認中"
     var healthReady = false
-    var healthChecked = false
-    var healthIssues: [String] = []
     var helperRunning = false
     var pendingHelper: (() -> Void)?
     var healthTimer: Timer?
@@ -137,11 +154,12 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
     var notificationStatus: NotificationStatus {
         .resolve(suspended: relaySuspended, migrating: legacyRunning, migrationRequested: migrationRequested,
                  paused: paused, sharing: shareAllNotifications, trusted: AXIsProcessTrusted(), observing: observer != nil,
-                 ledgerHealthy: lineDelivery.ledger.healthy, reception: lineDelivery.reception)
+                 ledgerHealthy: lineDelivery.ledger.healthy, reception: lineDelivery.reception, bridgeUnavailable: bridgeUnavailable)
     }
     var notificationSummary: String { tr(notificationStatus.titleKey) }
-    init(project: URL, legacyRunning: Bool, relaySuspended: Bool = false) {
-        self.projectURL = project; self.legacyRunning = legacyRunning; self.relaySuspended = relaySuspended
+    var latestSummary: String? { notificationStatus.latestKey(stage: lineDelivery.latestStage).map { tr($0) } }
+    init(project: URL, legacyRunning: Bool, relaySuspended: Bool = false, bridgeUnavailable: Bool = false) {
+        self.projectURL = project; self.legacyRunning = legacyRunning; self.relaySuspended = relaySuspended; self.bridgeUnavailable = bridgeUnavailable
         super.init()
         // Read legacy preferences once; never change the old application's domain.
         if defaults.object(forKey: "notificationSettingsImported") == nil {
@@ -149,14 +167,20 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             defaults.set(old["selectedApps"] as? [String] ?? ["Dot Notification Lab"], forKey: "selectedApps")
             var previousPaused = old["monitoringPaused"] as? Bool
             if previousPaused == nil, let data = try? Data(contentsOf: project.appendingPathComponent(".runtime/notification-menu/diagnostics.json")), let record = try? JSONSerialization.jsonObject(with: data) as? [String: Any] { previousPaused = record["paused"] as? Bool }
-            defaults.set(previousPaused ?? true, forKey: "monitoringPaused")
+            if let previousPaused {
+                defaults.set(previousPaused, forKey: "monitoringPaused")
+                if defaults.object(forKey: "shareAllMacNotifications") == nil {
+                    defaults.set(false, forKey: "shareAllMacNotifications")
+                }
+            }
             defaults.set(true, forKey: "notificationSettingsImported")
         }
         selected = Set(defaults.stringArray(forKey: "selectedApps") ?? ["Dot Notification Lab"])
         shareAllNotifications = defaults.bool(forKey: "shareAllMacNotifications")
         if let stored = defaults.string(forKey: "notificationSharingIntentID"), UUID(uuidString: stored) != nil { sharingIntentID = stored }
         else { defaults.set(sharingIntentID, forKey: "notificationSharingIntentID") }
-        paused = defaults.bool(forKey: "monitoringPaused")
+        // Do not persist an implicit initial pause as the owner's choice.
+        paused = defaults.object(forKey: "monitoringPaused") as? Bool ?? !shareAllNotifications
         try? FileManager.default.createDirectory(at: diagnosticURL.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         UNUserNotificationCenter.current().delegate = self
         let nc = NSWorkspace.shared.notificationCenter
@@ -166,10 +190,12 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.refresh() })
         healthTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in self?.attach(); self?.continueMigration(); self?.syncNotificationSharing(); self?.lineDelivery.refreshStatus(); self?.continueDiagnosticProbe() }
         healthTimer?.tolerance = 2
+        if let healthTimer { RunLoop.main.add(healthTimer, forMode: .common) }
         refresh()
     }
-    func setRelaySuspended(_ value: Bool) {
+    func setRelaySuspended(_ value: Bool, bridgeUnavailable: Bool = false) {
         relaySuspended = value
+        self.bridgeUnavailable = bridgeUnavailable
         if value {
             activityGeneration += 1
             validating = false; migrationRequested = false; testScheduled = false
@@ -236,6 +262,13 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         box.heightAnchor.constraint(equalTo: body.heightAnchor).isActive = true
         return body
     }
+    @discardableResult func detail(_ card: NSStackView, _ title: String = "") -> NSTextField {
+        let label = text(title, size: 12, secondary: true)
+        label.maximumNumberOfLines = 0; label.lineBreakMode = .byWordWrapping
+        card.addArrangedSubview(label)
+        label.widthAnchor.constraint(equalTo: card.widthAnchor, constant: -36).isActive = true
+        return label
+    }
     func makeView() -> NSView {
         let root = NSStackView(); root.orientation = .vertical; root.alignment = .leading; root.spacing = 14
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -249,34 +282,38 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         notificationState.orientation = .horizontal; notificationState.alignment = .centerY; notificationState.spacing = 4
         status.addArrangedSubview(notificationState)
         notificationState.widthAnchor.constraint(equalTo: status.widthAnchor, constant: -36).isActive = true
-        let help = text("", size: 12, secondary: true)
-        help.maximumNumberOfLines = 0; help.lineBreakMode = .byWordWrapping; help.isSelectable = true
-        status.addArrangedSubview(help)
-        help.widthAnchor.constraint(equalTo: status.widthAnchor, constant: -36).isActive = true
-        statusHelp = help
+        latestLabel = detail(status)
+        statusHelp = detail(status)
+        statusHelp?.isSelectable = true
         let controls = NSStackView(); controls.spacing = 10
         if legacyRunning {
             controls.addArrangedSubview(button(tr("mac.move_notifications"), #selector(beginMigration)))
-            status.addArrangedSubview(text(tr("mac.keep_your_sources_and_pause_setting_the_old_app_closes_after_verificatio"), size: 12, secondary: true))
+            detail(status, tr("mac.keep_your_sources_and_pause_setting_the_old_app_closes_after_verificatio"))
         } else {
-            controls.addArrangedSubview(button(paused ? tr("mac.start_notifications") : tr("mac.pause"), #selector(togglePause)))
+            let pause = button(paused ? tr("mac.start_notifications") : tr("mac.pause"), #selector(togglePause))
+            controls.addArrangedSubview(pause); pauseButton = pause
         }
-        controls.addArrangedSubview(button(tr("mac.permissions"), #selector(openPermission)))
+        let permission = button(tr("mac.permissions"), #selector(openPermission))
+        controls.addArrangedSubview(permission); permissionButton = permission
         let refreshButton = button("", #selector(refresh)); refreshButton.image = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil); refreshButton.isBordered = false; refreshButton.toolTip = tr("mac.check_status"); refreshButton.setAccessibilityLabel(refreshButton.toolTip!); controls.addArrangedSubview(refreshButton); status.addArrangedSubview(controls)
         let sources = card(root, title: tr("mac.notification_sharing"), icon: "bell.badge", help: tr("mac.when_enabled_new_notifications_displayed_on_this_mac_are_shared_with_you"))
         let share = NSButton(checkboxWithTitle: tr("mac.share_all_mac_notifications_with_dot"), target: self, action: #selector(toggleShareAll(_:)))
         share.state = shareAllNotifications ? .on : .off; share.isEnabled = !legacyRunning
         sources.addArrangedSubview(share)
-        sources.addArrangedSubview(text(tr("mac.shares_sender_names_headings_and_text_shown_in_notifications"), size: 12, secondary: true))
-        sources.addArrangedSubview(text(tr("mac.tell_dot_directly_which_notifications_you_d_like_to_hear_about"), size: 12, secondary: true))
+        detail(sources, tr("mac.shares_sender_names_headings_and_text_shown_in_notifications"))
+        detail(sources, tr("mac.tell_dot_directly_which_notifications_you_d_like_to_hear_about"))
         let test = card(root, title: tr("mac.try_a_notification"), icon: "paperplane", help: tr("mac.display_a_test_notification_on_this_mac_to_check_detection_and_forwardin"))
-        test.addArrangedSubview(button(tr("mac.send_test_notification"), #selector(sendTest)))
+        let send = button(tr("mac.send_test_notification"), #selector(sendTest))
+        test.addArrangedSubview(send); testButton = send
+        testLabel = detail(test)
         let details = button(detailsVisible ? tr("mac.hide_details") : tr("mac.detection_details"), #selector(toggleDetails)); details.isBordered = false; details.image = NSImage(systemSymbolName: detailsVisible ? "chevron.down" : "chevron.right", accessibilityDescription: nil); details.imagePosition = .imageLeading; details.setAccessibilityLabel(details.title); root.addArrangedSubview(details)
         if detailsVisible {
             root.addArrangedSubview(stateLabel)
+            stateLabel.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -4).isActive = true
             let scroll = NSScrollView(); scroll.hasVerticalScroller = true; results.isEditable = false; results.font = .monospacedSystemFont(ofSize: 12, weight: .regular); results.autoresizingMask = [.width]; scroll.documentView = results
             scroll.heightAnchor.constraint(equalToConstant: 180).isActive = true; root.addArrangedSubview(scroll); scroll.widthAnchor.constraint(equalTo: root.widthAnchor).isActive = true
-            root.addArrangedSubview(button(tr("mac.test_5_notifications"), #selector(sendBatch)))
+            let batch = button(tr("mac.test_5_notifications"), #selector(sendBatch))
+            root.addArrangedSubview(batch); batchButton = batch
         }
         settingsView = root; reloadApps(); updateState(); return root
     }
@@ -288,11 +325,21 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         if sender.state == .on && !shareAllNotifications {
             sharingIntentID = UUID().uuidString.lowercased()
             defaults.set(sharingIntentID, forKey: "notificationSharingIntentID")
+            // 0.6.6 persisted a default pause even on fresh installations.
+            // Only the first explicit opt-in may replace that initial value.
+            if defaults.object(forKey: "shareAllMacNotifications") == nil {
+                paused = false
+                defaults.set(false, forKey: "monitoringPaused")
+            }
         }
         shareAllNotifications = sender.state == .on
         defaults.set(shareAllNotifications, forKey: "shareAllMacNotifications")
-        if shareAllNotifications { baselineCurrentNotifications() }
+        if shareAllNotifications {
+            // attach() already takes a baseline for a new observer.
+            if observer == nil { attach() } else { baselineCurrentNotifications() }
+        }
         updateState()
+        lineDelivery.refreshStatus()
     }
     @objc func openPermission() {
         // Open one permission surface. The asynchronous macOS prompt would otherwise
@@ -323,28 +370,52 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         }
     }
     func syncNotificationSharing() { lineDelivery.syncSharing(id: sharingIntentID) }
+    func testSummary(now: Double) -> String? {
+        if let testError { return tr(testError.key, testError.parameters) }
+        guard let probe = probes.values.max(by: { $0.dueAt < $1.dueAt }) else { return nil }
+        guard probe.detectedAt != nil && probe.bodyMatched else {
+            return tr(now < probe.dueAt + 15 ? "mac.notification_test_waiting" : "mac.notification_test_missed")
+        }
+        if probe.forwardingResult.needsAttention { return tr("mac.notification_forward_unconfirmed") }
+        if probe.forwardingResult == .ledgerManaged && lineDelivery.handledIDs.contains(probe.notificationID) {
+            return tr("mac.notification_test_confirmed")
+        }
+        return tr("mac.notification_test_detected_local")
+    }
     func updateState() {
         syncNotificationSharing()
+        let trusted = AXIsProcessTrusted()
         stateLabel.stringValue = tr("mac.notification_details", [
-            "access": tr(AXIsProcessTrusted() ? "mac.notification_allowed" : "mac.notification_denied"),
-            "detection": tr(paused ? "mac.notification_paused" : observer == nil ? "mac.notification_waiting" : "mac.notification_watching"),
-            "events": String(eventCount), "candidates": String(candidateCount), "tests": String(testCount),
-            "registrations": registrations.isEmpty ? tr("mac.notification_none") : registrations.joined(separator: ", ")])
+            "access": tr(trusted ? "mac.notification_allowed" : "mac.notification_denied"),
+            "detection": tr(paused || (relaySuspended && !bridgeUnavailable) ? "mac.notification_paused" : observer == nil ? "mac.notification_waiting" : "mac.notification_watching"),
+            "events": String(eventCount), "candidates": String(candidateCount), "tests": String(testCount)])
         let status = notificationStatus
-        let needsAttention = !healthReady || !healthIssues.isEmpty || probes.values.contains { $0.forwardingResult.needsAttention }
-        currentIcon = !healthChecked ? .checking : needsAttention ? .attention : status.indicator
-        displayStatus(status)
+        displayStatus(status, trusted: trusted)
         changed?()
         stateLabel.stringValue += tr("mac.notification_display_permission", ["permission": permissionText])
         saveDiagnostics(status: status)
     }
-    func displayStatus(_ status: NotificationStatus) {
+    func displayStatus(_ status: NotificationStatus, trusted: Bool) {
+        let stage = lineDelivery.latestStage
         connectionLabel.stringValue = tr(status.titleKey)
+        let latest = status.latestKey(stage: stage)
+        latestLabel?.stringValue = latest.map { tr($0) } ?? ""
+        latestLabel?.isHidden = latest == nil
         statusHelp?.stringValue = status.helpKey.map { tr($0) } ?? ""
         statusHelp?.isHidden = status.helpKey == nil
+        permissionButton?.isHidden = trusted
+        pauseButton?.isHidden = !shareAllNotifications || relaySuspended || status == .stopped || status == .permission
+        pauseButton?.title = tr(paused ? "mac.start_notifications" : "mac.pause")
+        let canTest = !relaySuspended && (legacyRunning || (!paused && trusted && observer != nil)) && Date() >= batchUntil
+        testButton?.isEnabled = canTest
+        batchButton?.isEnabled = canTest && !legacyRunning
+        let result = testSummary(now: Date().timeIntervalSince1970)
+        testLabel?.stringValue = result ?? ""
+        testLabel?.isHidden = result == nil
+        currentIcon = status == .latestUnconfirmed && stage == "dot_delivery_failed" ? .attention : status.indicator
         let statusSymbol: String
         let statusColor: NSColor
-        switch status.indicator {
+        switch currentIcon {
         case .paused:
             statusSymbol = "pause.circle"; statusColor = .secondaryLabelColor
         case .attention:
@@ -354,7 +425,7 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         case .ready:
             statusSymbol = "checkmark.circle.fill"; statusColor = .systemGreen
         }
-        connectionStatusIcon.image = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
+        connectionStatusIcon.image = NSImage(systemSymbolName: statusSymbol, accessibilityDescription: connectionLabel.stringValue)?.withSymbolConfiguration(.init(pointSize: 13, weight: .regular))
         connectionStatusIcon.contentTintColor = statusColor
     }
     func saveDiagnostics(status: NotificationStatus? = nil) {
@@ -565,6 +636,20 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
         }
         updateState()
     }
+    // A local migration test proves only the authenticated relay round trip.
+    // The authenticated data never includes even the synthetic body.
+    static func localProbeBody(_ probe: Probe, at detectedAt: Double) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "id": probe.notificationID, "source_app": "Dot Notification Lab",
+            "title": probe.id, "local_probe": true,
+            "observed_at": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: detectedAt)),
+            "source_verification": "synthetic-test-marker"
+        ])
+    }
+    static func matchesLocalReceipt(_ data: Data?, for probe: Probe) -> Bool {
+        guard let data, let receipt = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return receipt["notification_id"] as? String == probe.notificationID && receipt["status"] as? String == "local_probe"
+    }
     func forwardProbe(_ marker: String, attempt: Int = 0) {
         guard !relaySuspended, (validating || (!legacyRunning && !paused)), AXIsProcessTrusted(), observer != nil,
               (validating || selected.contains("Dot Notification Lab")), let probe = probes[marker],
@@ -579,22 +664,17 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             request.timeoutInterval = 20
             request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: [
-                "id": probe.notificationID, "source_app": "Dot Notification Lab",
-                "title": probe.id, "body": probe.body,
-                "observed_at": ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: detectedAt)),
-                "source_verification": "synthetic-test-marker"
-            ])
+            request.httpBody = try Self.localProbeBody(probe, at: detectedAt)
             probes[marker]?.forwardingResult = .sending
             probes[marker]?.forwarding = "送信中"
             updateState()
             let generation = activityGeneration
-            let task = URLSession.shared.dataTask(with: request) { _, response, error in
+            let task = URLSession.shared.dataTask(with: request) { data, response, error in
                 DispatchQueue.main.async {
                     self.forwardingTasks.removeValue(forKey: marker)
                     guard !self.relaySuspended, self.activityGeneration == generation else { return }
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-                    if error == nil && (200..<300).contains(status) {
+                    if error == nil, (200..<300).contains(status), Self.matchesLocalReceipt(data, for: probe) {
                         self.probes[marker]?.forwardingResult = .relayAccepted
                         self.probes[marker]?.forwarding = "中継受領済み"
                         if self.validating && self.migrationProbe == marker { self.validating = false; self.detach(); self.saveDiagnostics(); self.requestMigration?() }
@@ -608,9 +688,8 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
                                 guard self.activityGeneration == generation else { return }
                                 self.forwardProbe(marker, attempt: attempt + 1)
                             }
-                        }
+                        } else if self.legacyRunning { self.migrationFailed() }
                     }
-                    if attempt >= 2 && self.legacyRunning { self.migrationFailed() }
                     self.updateState()
                 }
             }
@@ -644,10 +723,17 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
     func scheduleTests(count: Int) {
         guard !relaySuspended else { return }
         guard Date() >= batchUntil else { add("mac.notification_batch_wait"); return }
+        testError = nil
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, error in
             DispatchQueue.main.async {
                 guard !self.relaySuspended else { return }
-                guard granted else { if let error { self.add("mac.notification_test_denied", ["reason": error.localizedDescription]) } else { self.add("mac.notification_test_denied_help") }; self.testScheduled = false; self.migrationRequested = false; self.validating = false; self.detach(); self.refresh(); return }
+                guard granted else {
+                    self.testError = error.map { LocalizedMessage("mac.notification_test_denied", ["reason": $0.localizedDescription]) } ?? LocalizedMessage("mac.notification_test_denied_help")
+                    self.testScheduled = false; self.migrationRequested = false
+                    if self.validating { self.validating = false; self.detach() }
+                    self.refresh()
+                    return
+                }
                 self.notificationPermission = "許可済み"
                 self.batchUntil = Date().addingTimeInterval(Double(count * 4 + 5))
                 for index in 0..<count {
@@ -661,7 +747,12 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
                 self.probes[id] = Probe(id: id, body: content.body, dueAt: Date().timeIntervalSince1970 + delay)
                 let request = UNNotificationRequest(identifier: id, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false))
                 UNUserNotificationCenter.current().add(request) { error in
-                    DispatchQueue.main.async { self.probes[id]?.registered = error == nil; if let error { self.add("mac.notification_schedule_error", ["reason": error.localizedDescription]) } else { self.add("mac.notification_scheduled", ["id": id]) }; self.updateState() }
+                    DispatchQueue.main.async {
+                        self.probes[id]?.registered = error == nil
+                        if let error { self.testError = LocalizedMessage("mac.notification_schedule_error", ["reason": error.localizedDescription]) }
+                        else { self.add("mac.notification_scheduled", ["id": id]) }
+                        self.updateState()
+                    }
                 }
                 }
                 // Bound synthetic diagnostics for long-running interactive use.

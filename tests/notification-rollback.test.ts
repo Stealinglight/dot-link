@@ -1,0 +1,150 @@
+import test, {type TestContext} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes, randomUUID} from 'node:crypto';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {z} from 'zod';
+import {Bridge} from '../server/bridge.ts';
+import {DeliveryRouting} from '../server/delivery-routing.ts';
+import {G2DeliveryAvailability} from '../server/g2-availability.ts';
+import {NotificationInbox} from '../server/notifications.ts';
+import {WebhookSender} from '../server/webhook.ts';
+
+// Freeze the strict per-item format used by Mac 0.6.6. Its top-level reader
+// strips unknown fields when it next writes the file.
+const uuid = z.string().uuid(), timestamp = z.string().datetime();
+const rollback = z.object({
+  version: z.literal(1), sharingManaged:z.boolean().optional(),
+  notifications:z.array(z.object({
+    id:uuid, source_app:z.string(), title:z.string(), body:z.string(), observed_at:timestamp,
+    source_verification:z.enum(['synthetic-test-marker', 'accessibility']),
+    status:z.enum(['pending', 'accepted', 'failed', 'announced']),
+    announcement:z.string().optional(), announced_at:timestamp.optional(),
+    received_at:timestamp.optional(), dot_read_at:timestamp.optional(), client_response_at:timestamp.optional(),
+    disposition:z.enum(['later', 'silent']).optional(), decided_at:timestamp.optional(),
+    audience:uuid.optional(), sharing_epoch:uuid.optional(), device_owner:z.string().optional(),
+  }).strict()).max(100),
+});
+
+async function fixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'notification-rollback-'));
+  const path = join(dir, 'notification-state.json');
+  const read = () => JSON.parse(readFileSync(path, 'utf8'));
+  const write = (state: unknown) => writeFileSync(path, JSON.stringify(state));
+  const now = Date.now(), epoch = randomUUID();
+  writeFileSync(join(dir, 'notification-sharing.json'), JSON.stringify({
+    version:1, id:randomUUID(), epoch, enabled:true, updatedAt:now,
+  }));
+  const hosts = ['callback.example.test'];
+  const events: {notification_id:string; recipient_receipt:string; utterance_id:string}[] = [];
+  const sender = new WebhookSender(async (_, raw) => {
+    const event = JSON.parse(raw);
+    if (event.type === 'verification') return {status:200, body:JSON.stringify({challenge:event.challenge})};
+    events.push(event.data);
+    return {status:202, body:'{}'};
+  });
+  const mac = new G2DeliveryAvailability(() => false);
+  const routing = new DeliveryRouting(join(dir, 'routing.json'), mac, () => false);
+  const bridge = new Bridge(join(dir, 'bridge.json'), sender, hosts, undefined, {now:() => now, routing});
+  const start = () => new NotificationInbox(path, sender, hosts, () => now, routing);
+  let inbox = start();
+  t.after(() => { inbox.close(); bridge.close(); mac.close(); rmSync(dir, {recursive:true, force:true}); });
+  await bridge.subscribe({name:'utterance.created', arguments:{session_id:'personal-g2'},
+    delivery:{mode:'webhook', url:'https://callback.example.test/voice', secret:'whsec_' + randomBytes(32).toString('base64')}});
+  inbox.connectConversation(bridge);
+  return {
+    read, get inbox() { return inbox; },
+    restart(state: unknown = read()) {
+      inbox.close();
+      write(state);
+      inbox = start();
+      inbox.connectConversation(bridge);
+    },
+    async notify() {
+      const id = randomUUID();
+      const result = await inbox.submit({id, source_app:'Test', title:'Heading', body:'Private example',
+        sharing_id:epoch, observed_at:new Date(now).toISOString(), source_verification:'accessibility'});
+      assert.equal(result.status, 'accepted');
+      const {notification_id, recipient_receipt, utterance_id} = events.at(-1)!;
+      assert.equal(notification_id, id);
+      return {ticket:{notification_id, recipient_receipt}, lookup:{notification_id:utterance_id}};
+    },
+  };
+}
+
+test('a relay restart preserves the one-item grant and the strict 0.6.6 item format', async t => {
+  const f = await fixture(t);
+  const {ticket, lookup} = await f.notify();
+  const snapshot = f.read();
+  assert.equal(rollback.parse(snapshot).notifications[0].audience, ticket.recipient_receipt);
+  assert.equal(snapshot.signals.length, 1);
+  assert.doesNotMatch(JSON.stringify(snapshot.signals), /Private example|Heading/);
+  f.restart();
+  assert.equal(f.inbox.pending(lookup).app_control?.recipient_receipt, ticket.recipient_receipt);
+  assert.equal(f.inbox.pending(ticket).notifications[0].body, 'Private example');
+  await f.inbox.decide({...ticket, disposition:'silent'});
+  f.restart();
+  assert.equal(f.inbox.status().notificationConversation, 'confirmed');
+  assert.equal(rollback.parse(f.read()).notifications[0].disposition, 'silent');
+});
+
+test('the inline test-build format is rewritten once and a rollback write cannot revive its grants', async t => {
+  const f = await fixture(t);
+  const {ticket, lookup} = await f.notify();
+  const inline = f.read();
+  const {conversation, signal_id} = inline.signals[0];
+  delete inline.signals;
+  Object.assign(inline.notifications[0], {conversation, signal_id});
+  assert.equal(rollback.safeParse(inline).success, false);
+  f.restart(inline);
+  const oldWriter = rollback.parse(f.read());
+  assert.equal(f.inbox.pending(lookup).app_control?.recipient_receipt, ticket.recipient_receipt);
+  f.restart(oldWriter);
+  assert.equal(f.inbox.pending(lookup).app_control, undefined);
+  assert.deepEqual(f.inbox.pending(ticket).notifications, []);
+  await assert.rejects(f.inbox.decide({...ticket, disposition:'silent'}));
+  const next = await f.notify();
+  f.restart();
+  assert.equal(f.inbox.pending(next.ticket).notifications.length, 1);
+  assert.deepEqual(f.inbox.pending(ticket).notifications, []);
+  assert.equal(f.read().signals.length, 1);
+});
+
+test('mixed, corrupt or ambiguous signal metadata never grants access to a different item', async t => {
+  const f = await fixture(t);
+  const a = await f.notify(), b = await f.notify();
+  const snapshot = f.read();
+  for (const scenario of ['receipt', 'signal', 'id', 'duplicate', 'oversized', 'mixed', 'broken']) {
+    const state = structuredClone(snapshot);
+    const [first, second] = state.signals;
+    switch (scenario) {
+      case 'receipt': state.notifications[0].audience = b.ticket.recipient_receipt; break;
+      case 'signal': [first.signal_id, second.signal_id] = [second.signal_id, first.signal_id]; break;
+      case 'id': [first.id, second.id] = [second.id, first.id]; break;
+      case 'duplicate': state.signals.push(first); break;
+      case 'oversized': state.signals = Array(101).fill(first); break;
+      case 'mixed': state.notifications[0].signal_id = first.signal_id; break;
+      case 'broken': first.signal_id = 'invalid'; break;
+    }
+    f.restart(state);
+    assert.equal(f.inbox.pending(a.lookup).app_control, undefined, scenario);
+    assert.deepEqual(f.inbox.pending(a.ticket).notifications, [], scenario);
+    assert.deepEqual(f.inbox.pending({...a.ticket, recipient_receipt:b.ticket.recipient_receipt}).notifications, [], scenario);
+  }
+});
+
+test('the signal index and inbox evict the same item at 100 notifications', async t => {
+  const f = await fixture(t);
+  const first = await f.notify();
+  for (let i = 0; i < 99; i++) await f.notify();
+  const last = await f.notify();
+  const snapshot = f.read();
+  const items = rollback.parse(snapshot).notifications;
+  assert.equal(items.length, 100);
+  assert.deepEqual(snapshot.signals.map((s: {id:string}) => s.id), items.map(n => n.id));
+  f.restart();
+  assert.equal(f.inbox.pending(first.lookup).app_control, undefined);
+  assert.deepEqual(f.inbox.pending(first.ticket).notifications, []);
+  assert.equal(f.inbox.pending(last.ticket).notifications.length, 1);
+});

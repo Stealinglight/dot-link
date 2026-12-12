@@ -240,7 +240,8 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
           result = { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value }; break;
         }
         if (name === 'get_pending_utterances') {
-          return { jsonrpc: '2.0', id, ...await rpcResponse(() => bridge.pendingResult(args, activations.flatMap(item => item.pending()), notifications?.usesConversation)) };
+          return { jsonrpc: '2.0', id, ...await rpcResponse(() => bridge.pendingResult(args, activations.flatMap(item => item.pending()),
+            notifications?.usesConversation ? notifications.conversationAction() ?? 'available' : undefined)) };
         }
         return { jsonrpc: '2.0', id, ...await toolResponse(() => {
           switch (name) {

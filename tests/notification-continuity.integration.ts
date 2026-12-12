@@ -37,7 +37,7 @@ async function fixture(t: TestContext, legacy?: 'registered' | 'missing proof') 
   });
   function start() {
     const mac = new G2DeliveryAvailability(() => false);
-    const routing = new DeliveryRouting(join(root, 'routing.json'), mac, () => false);
+    const routing = new DeliveryRouting(join(root, 'routing.json'), mac, owner => owner === 'device');
     const bridge = new Bridge(join(root, 'bridge.json'), sender, hosts, undefined, {now, routing});
     const inbox = new NotificationInbox(join(root, 'notifications.json'), sender, hosts, now, routing);
     return {bridge, inbox, close() { inbox.close(); bridge.close(); mac.close(); }};
@@ -155,6 +155,44 @@ test('first enable uses just the existing conversation while the owner is silent
   assert.deepEqual(f.relay.inbox.history(), []);
 });
 
+test('an idle conversation can process a verified app action before exiting on no speech', async t => {
+  const f = await fixture(t);
+  const {input, source} = await f.notify();
+  const event = f.events[0].data;
+  const get = () => f.tool('get_pending_utterances');
+  const result = await get();
+  assert.deepEqual(result.utterances, [{source:'mac_notification_control', action:'review_triggering_notification'}]);
+  for (const privateValue of [input.id, input.body, input.title, source.recipient_receipt, event.utterance_id]) {
+    assert.equal(JSON.stringify(result).includes(privateValue), false);
+  }
+  assert.equal(f.relay.inbox.deliveryStatus({ids:[input.id]}).notifications[0].dot_read_at, undefined);
+  assert.equal((await f.call('reply_to_g2', {utterance_id:event.utterance_id, text:'Test'})).result, undefined);
+  assert.equal((await f.tool('get_pending_notifications')).notifications.length, 0);
+  const current = {notification_id:event.notification_id, recipient_receipt:event.recipient_receipt};
+  assert.equal((await f.tool('get_pending_notifications', current)).notifications.length, 1);
+  await f.tool('set_notification_disposition', {...current, disposition:'silent'});
+  assert.deepEqual((await get()).utterances, []);
+  assert.deepEqual(f.relay.bridge.history(), []);
+  assert.equal(f.events.length, 1);
+});
+
+test('notification action is bounded, has no authority and cannot hide real questions', async t => {
+  const f = await fixture(t);
+  const items = async () => (await f.tool('get_pending_utterances')).utterances;
+  await f.notify();
+  await f.notify();
+  assert.equal((await items()).length, 1);
+  const id = randomUUID();
+  await f.relay.bridge.submit({text:'Test question', id}, 'device');
+  assert.deepEqual((await items()).map((row:any) => row.utterance_id).filter(Boolean), [id]);
+  f.share(false);
+  assert.deepEqual((await items()).map((row:any) => row.utterance_id), [id]);
+  f.share();
+  await f.notify();
+  f.advance(5 * 60_000);
+  assert.deepEqual((await items()).map((row:any) => row.utterance_id), [id]);
+});
+
 test('a conversation signal alone cannot authorize an announcement or silent decision', async t => {
   const f = await fixture(t);
   const {source} = await f.notify();
@@ -197,6 +235,21 @@ test('a conversation receipt only unlocks its own notification', async t => {
   assert.deepEqual((await f.tool('get_pending_notifications', mixed)).notifications, []);
   const read = await f.tool('get_pending_notifications', first.source);
   assert.deepEqual(read.notifications.map((n: {notification_id: string}) => n.notification_id), [first.input.id]);
+});
+
+test('a later decision can be revisited only for this item in the same sharing interval', async t => {
+  const f = await fixture(t);
+  const {source} = await f.notify();
+  const read = async (args: object) => (await f.tool('get_pending_notifications', args)).notifications;
+  await read(source);
+  await f.tool('set_notification_disposition', {...source, disposition:'later'});
+  assert.deepEqual(await read(source), []);
+  assert.deepEqual(await read({include_deferred:true, recipient_receipt:source.recipient_receipt}), []);
+  const revisit = {...source, include_deferred:true};
+  assert.deepEqual((await read(revisit)).map((n: {notification_id:string}) => n.notification_id), [source.notification_id]);
+  f.share(false);
+  f.share();
+  assert.deepEqual(await read(revisit), []);
 });
 
 for (const change of ['sharing off', 'stale heartbeat', 'different conversation', 'new conversation at the same address']) {

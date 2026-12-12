@@ -219,7 +219,7 @@ For **read-aloud**, use the switch in the Even companion. It starts OFF on first
 
 If Dot chooses to tell you about a shared notification, it uses the same G2 or Dot chat destination as a conversation message. A notification Dot marks silent stays silent. A deferred notification can be reconsidered later.
 
-In the Mac app, choose **Permissions**, add the installed Dot Link.app under macOS **Accessibility**, and enable access. Then turn on **Share all Mac notifications with Dot**. Dot Link uses your existing connection to Dot. You can tell Dot which notifications you want to hear about. There is no separate task to set up or renew.
+In the Mac app, choose **Permissions**, add the installed Dot Link.app under macOS **Accessibility**, and enable access. Then turn on **Share all Mac notifications with Dot**. Dot Link uses your existing connection to Dot. You can tell Dot which notifications you want to hear about. There is no separate notification task to set up or renew. If an older Dot stops when there are no unanswered questions, it may miss notification actions. The Mac shows a new notification as unconfirmed until Dot reads it and makes a decision. Re-adding Accessibility access will not correct that behavior.
 
 Sharing starts off. When enabled, Dot can read visible sender names, headings and text from new notifications. Some formats are unreadable. Dot Link does not open the source chat or email or reply in the source app.
 

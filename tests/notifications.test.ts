@@ -8,6 +8,7 @@ import { NotificationInbox } from '../server/notifications.ts';
 import { Bridge } from '../server/bridge.ts';
 import { rpc } from '../server/http.ts';
 import { WebhookSender } from '../server/webhook.ts';
+import { verifyWebhook } from './webhook-verifier.ts';
 
 const request = { name: 'notification.created', arguments: { session_id: 'personal-g2' },
   delivery: { mode: 'webhook', url: 'https://callback.example.test/notifications', secret: 'whsec_' + randomBytes(32).toString('base64') } };
@@ -46,6 +47,86 @@ test('notification subscription and announcements remain separate from voice acr
   assert.equal(s.inbox.status().notificationSubscribed, false);
 });
 
+test('a saved one-hour grant survives an update and only verified renewal grants overnight reception', async t => {
+  const s = setup(t); s.inbox.close();
+  const hour = 3_600_000;
+  let now = Date.now();
+  const open = () => {
+    const inbox = new NotificationInbox(s.path, s.sender, s.hosts, () => now);
+    t.after(() => inbox.close());
+    return inbox;
+  };
+  let inbox = open();
+  const legacy = await inbox.subscribe({...request, ttlMs: hour});
+  inbox.close();
+  now += 50 * 60_000;
+  inbox = open();
+  assert.equal(inbox.deliveryStatus({ids: []}).notificationLease?.expiresAt, Date.parse(legacy.refreshBefore));
+  const renewed = await inbox.subscribe(request);
+  assert.equal(renewed.id, legacy.id);
+  assert.equal(Date.parse(renewed.refreshBefore), now + 24 * hour);
+  inbox.close();
+  now += 12 * hour;
+  inbox = open();
+  const item = input();
+  assert.equal((await inbox.submit(item)).status, 'accepted');
+  await inbox.submit(item);
+  assert.equal(s.events.length, 1);
+  now += 12 * hour;
+  await assert.rejects(inbox.submit(input()), /No notification subscription/);
+  const capped = await inbox.subscribe({...request, ttlMs: 7 * 24 * hour});
+  assert.equal(Date.parse(capped.refreshBefore), now + 24 * hour);
+  const short = await inbox.subscribe({...request, ttlMs: 1000});
+  assert.equal(Date.parse(short.refreshBefore), now + 1000);
+  now += 1000;
+  assert.equal(inbox.status().notificationSubscribed, false);
+  assert.equal(s.events.length, 1);
+});
+
+test('only the same active notification callback overlaps signatures for at most a minute', async t => {
+  const s = setup(t); s.inbox.close();
+  let now = Date.now();
+  const next = {...request, delivery: {...request.delivery, secret: 'whsec_' + randomBytes(32).toString('base64')}};
+  const posts: {body: string; headers: Record<string, string>}[] = [];
+  const sender = new WebhookSender(async (_url, body, headers) => {
+    const data = JSON.parse(body);
+    if (data.type === 'verification') return {status: 200, body};
+    posts.push({body, headers});
+    return {status: 202, body: '{}'};
+  });
+  const inbox = new NotificationInbox(s.path, sender, s.hosts, () => now);
+  t.after(() => inbox.close());
+  const check = async (...keys: string[]) => {
+    assert.equal((await inbox.submit(input())).status, 'accepted');
+    assert.equal(posts.length, 1);
+    const {body, headers} = posts.pop()!;
+    assert.equal(headers['webhook-signature'].split(' ').length, keys.length);
+    for (const key of keys) assert.deepEqual(verifyWebhook(key, body, headers), JSON.parse(body));
+  };
+  const first = request.delivery.secret, second = next.delivery.secret;
+  await inbox.subscribe(request);
+  await inbox.subscribe(next);
+  assert.equal(readFileSync(s.path, 'utf8').includes(first), false);
+  now += 59_999;
+  await inbox.subscribe(next);
+  await check(second, first);
+  now++;
+  await check(second);
+  await inbox.subscribe({...next, ttlMs: 1000});
+  await inbox.subscribe(request);
+  await check(first, second);
+  now += 1000;
+  await check(first);
+  await inbox.subscribe(next);
+  await inbox.unsubscribe({...request, delivery: {mode: 'webhook', url: request.delivery.url}});
+  await inbox.subscribe(next);
+  await check(second);
+  await inbox.subscribe({...next, ttlMs: 1000});
+  now += 1000;
+  await inbox.subscribe(request);
+  await check(first);
+});
+
 test('local notification diagnostics retain only bounded subscription metadata across restarts', async t => {
   const s = setup(t); s.inbox.close();
   let now = Date.now(), reject = true;
@@ -65,7 +146,7 @@ test('local notification diagnostics retain only bounded subscription metadata a
   await assert.rejects(inbox.subscribe(request));
   reject = false;
   const first = await inbox.subscribe(request);
-  assert.equal(Date.parse(first.refreshBefore), now + 3_600_000);
+  assert.equal(Date.parse(first.refreshBefore), now + 86_400_000);
   now += 500;
   reject = true;
   await assert.rejects(inbox.subscribe({...request, ttlMs: 2000}));
@@ -83,12 +164,12 @@ test('local notification diagnostics retain only bounded subscription metadata a
   assert.equal(Object.hasOwn(history[1], 'requestedTtlMs'), false);
   assert.equal(history[2].requestedTtlMs, 2000);
   assert.equal(history[4].requestedTtlMs, null);
-  assert.equal(lease().expiresAt, now + 3_600_000);
+  assert.equal(lease().expiresAt, now + 86_400_000);
   assert.equal('notificationLease' in inbox.status(), false);
   for (const sensitive of [first.id, request.delivery.url, request.delivery.secret, 'private transport failure']) {
     assert.equal(JSON.stringify(lease()).includes(sensitive), false);
   }
-  now += 3_600_000;
+  now += 86_400_000;
   assert.equal(inbox.status().notificationSubscribed, false);
   assert.equal(lease().expiresAt, now);
   await inbox.subscribe({...request, ttlMs: 5000});

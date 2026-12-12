@@ -458,6 +458,15 @@ test('renewal preserves pending notifications only for the same verified recipie
   assert.deepEqual(await f.history(), []);
 
   f.advance(1001);
+  const other = await f.rpc('events/subscribe', {name: 'notification.created', arguments: scope,
+    delivery: {mode: 'webhook', url: 'https://callback.example.test/replacement', secret: 'whsec_' + randomBytes(32).toString('base64')}});
+  assert.equal(other.error.data.reason, 'subscription_conflict');
+  assert.deepEqual(await pending(original), []);
+  await renew();
+  assert.deepEqual(await pending(original), [original.notification_id]);
+  f.advance(1001);
+  await f.rpc('events/unsubscribe', {name: 'notification.created', arguments: scope,
+    delivery: {mode: 'webhook', url: 'https://callback.example.test/notification.created'}});
   await f.subscribe('notification.created', 'replacement');
   const replacement = await submit();
   assert.notEqual(replacement.recipient_receipt, original.recipient_receipt);

@@ -67,7 +67,9 @@ On a verified conversation subscription or renewal, the relay grants up to 24 ho
 
 The local conversation relay retains its latest 16 subscription changes or failed renewals for restart diagnostics. Each entry contains the change type, time, granted expiry and, when supplied, requested lifetime. The entries omit callback addresses, signing secrets and conversation content.
 
-The Mac separately keeps the latest 16 notification registration outcomes and stops. These contain times, requested lifetimes when supplied, granted deadlines and fixed outcome or failure codes. They exclude notification text, recipient identifiers, callback addresses and secrets. Only the notification diagnostics endpoint exposes this history. Dot can see whether an enabled notification subscription expired.
+The Mac grants verified notification subscriptions up to 24 hours by default. A shorter request takes precedence. Restarting or updating the app does not extend a grant. Until the receiver renews, an expired registration authorizes no delivery. The Mac keeps the local sharing choice identifier with the registration so a competing task cannot take over the same share after expiry. A matching unsubscribe or a terminal callback response releases the registration. Local sharing controls still stop collection independently.
+
+When the same active receiver rotates its signing key, the relay can sign one delivery with both keys for up to one minute, bounded by both deadlines. The previous key is kept only in process memory during the transition. The Mac separately keeps the latest 16 notification registration outcomes and stops. These contain times, requested lifetimes when supplied, granted deadlines and fixed outcome or failure codes. They exclude notification text, recipient identifiers, callback addresses and secrets. Only the notification diagnostics endpoint exposes this history. Dot can see whether an enabled notification subscription expired.
 
 ## Choosing where Dot replies
 

@@ -263,8 +263,12 @@ The event domains use these reasons for `events/subscribe` and `events/unsubscri
 
 The destination, secret, conflict and challenge reasons apply to subscription
 creation/renewal. Unsubscription keeps its existing no-op success for an absent
-or different URL. Successful renewal of the same URL and existing TTL semantics
-remain unchanged. Persist subscription replacement/removal before publishing the
+or different URL. For Mac notification sharing, expiry alone does not allow
+another callback to take over the same sharing choice. A conflicting callback
+receives `subscription_conflict`. Preserve the saved receiver during recovery.
+Only a verified registration or renewal grants a new notification deadline.
+Omitted or null lifetimes receive 24 hours. Positive integer requests are
+capped at 24 hours. Persist subscription replacement/removal before publishing the
 new in-memory state; a failed write/rename leaves the previous state available
 for an identical retry. This does not promise rollback of external verification
 or subsequent delivery side effects.

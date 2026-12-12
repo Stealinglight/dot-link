@@ -93,6 +93,83 @@ test('explicit Dot unsubscribe stays stopped across pause, heartbeat and relay r
   await activation.sync();assert.deepEqual(activation.pending(),[]);assert.equal(f.events.length,1);
   f.control(true,true);await activation.sync();assert.equal(f.events.length,2);assert.equal(activation.pending().length,1);
 });
+test('an overnight restart keeps the receiver, and another task cannot acquire an expired Mac share', async t => {
+  const f = fixture(); t.after(f.close);
+  f.control(); await f.bridge.subscribe(f.voice); await settle();
+  const original = await f.inbox.subscribe(f.notification); await settle();
+  f.activation.close(); f.inbox.close();
+  const restart = () => {
+    const inbox = new NotificationInbox(join(f.root, 'notifications.json'), f.sender, f.hosts, f.now);
+    const activation = new SharingActivation(join(f.root, 'activation.json'), f.bridge, inbox, f.now, 'notification');
+    t.after(() => {activation.close(); inbox.close();});
+    return {inbox, activation};
+  };
+  f.advance(12 * 3_600_000); f.control();
+  const overnight = restart();
+  await overnight.activation.sync();
+  assert.equal(overnight.inbox.status().notificationSubscribed, true);
+  assert.equal(f.events.length, 1);
+  await overnight.inbox.submit(f.payload());
+  assert.equal(f.events.at(-1).name, 'notification.created');
+  await f.bridge.subscribe(f.voice);
+  overnight.activation.close(); overnight.inbox.close();
+  f.advance(12 * 3_600_000);
+  const resumed = restart();
+  const other = {...f.notification, delivery: {...f.notification.delivery, url: f.notification.delivery.url + '/other'}};
+  await assert.rejects(resumed.inbox.subscribe(other), {reason: 'subscription_conflict'});
+  f.control(); await resumed.activation.sync(); await settle();
+  assert.equal(resumed.inbox.status().notificationSubscribed, false);
+  assert.equal(resumed.activation.pending()[0].subscription_expired, true);
+  assert.match(resumed.activation.pending()[0].text, /only renew the same saved notification receiver/i);
+  assert.doesNotMatch(resumed.activation.pending()[0].text, /verify that no matching task exists/i);
+  await resumed.inbox.unsubscribe({...other, delivery: {mode: 'webhook', url: other.delivery.url}});
+  await assert.rejects(resumed.inbox.subscribe(other), {reason: 'subscription_conflict'});
+  const renewed = await resumed.inbox.subscribe(f.notification); await settle();
+  assert.equal(renewed.id, original.id);
+  assert.equal(Date.parse(renewed.refreshBefore), f.now() + 86_400_000);
+  assert.deepEqual(resumed.activation.pending(), []);
+  await resumed.inbox.submit(f.payload());
+  assert.deepEqual(f.events.map(e => e.name), ['utterance.created','notification.created','utterance.created','notification.created']);
+});
+
+test('a new sharing choice using the live receiver is bound before the next five-second poll', async t => {
+  const f = fixture(); t.after(f.close);
+  f.control();
+  await f.inbox.subscribe({...f.notification, ttlMs: 3000});
+  f.advance(1000);
+  f.control(false); f.control(true, true);
+  await f.inbox.submit(f.payload());
+  f.advance(2001);
+  const other = {...f.notification, delivery: {...f.notification.delivery, url: f.notification.delivery.url + '/other'}};
+  await assert.rejects(f.inbox.subscribe(other), {reason: 'subscription_conflict'});
+  assert.equal(f.events.length, 1);
+});
+
+test('legacy registration is reserved on upgrade until a deliberate fresh sharing choice', async t => {
+  const f = fixture(); t.after(f.close);
+  f.control();
+  await f.inbox.subscribe({...f.notification, ttlMs: 1000});
+  f.activation.close(); f.inbox.close();
+  const path = join(f.root, 'notifications.json');
+  const legacy = JSON.parse(readFileSync(path, 'utf8'));
+  delete legacy.subscription.sharingChoice;
+  delete legacy.leaseHistory;
+  writeFileSync(path, JSON.stringify(legacy));
+  f.advance(1001);
+  const inbox = new NotificationInbox(path, f.sender, f.hosts, f.now);
+  t.after(() => inbox.close());
+  const other = {...f.notification, delivery: {...f.notification.delivery, url: f.notification.delivery.url + '/other'}};
+  await assert.rejects(inbox.subscribe(other), {reason: 'subscription_conflict'});
+  f.control(false);
+  await assert.rejects(inbox.subscribe(other), {reason: 'subscription_conflict'});
+  f.control();
+  await assert.rejects(inbox.subscribe(other), {reason: 'subscription_conflict'});
+  f.control(false); f.control(true, true);
+  await inbox.subscribe(other);
+  assert.equal(inbox.status().notificationReception, 'ready');
+  assert.equal(inbox.deliveryStatus({ids: []}).notificationLease?.history.at(-1)?.kind, 'created');
+});
+
 test('expiry and a gone notification callback recover through the unchanged conversation connection',async t=>{
   for(const mode of ['expire','gone'] as const) await t.test(mode,async t=>{
     const f=fixture();t.after(f.close);f.control();await f.bridge.subscribe(f.voice);await f.activation.sync();

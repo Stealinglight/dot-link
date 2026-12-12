@@ -12,11 +12,14 @@ import { commitDelivery } from './g2-availability.ts';
 
 const session = 'personal-g2';
 const eventName = 'notification.created';
+const maxLeaseMs = 24 * 60 * 60 * 1000;
+const rotationMs = 60_000;
 const args = z.object({ session_id: z.literal(session) }).strict();
 const delivery = z.object({ mode: z.literal('webhook'), url: z.string().max(2048), secret: z.string().max(100) }).strict();
 const subscribe = z.object({ name: z.literal(eventName), arguments: args, delivery,
-  cursor: z.null().optional(), ttlMs: z.number().int().positive().max(86_400_000).nullable().optional() });
-const subscription = z.object({ id: z.string(), url: z.string(), secret: z.string(), expiresAt: z.number(), receipt:z.string().uuid().optional() });
+  cursor: z.null().optional(), ttlMs: z.number().int().positive().nullable().optional() });
+const subscription = z.object({ id: z.string(), url: z.string(), secret: z.string(), expiresAt: z.number(),
+  receipt: z.string().uuid().optional(), sharingChoice: z.string().uuid().optional() });
 const leaseHistoryLimit = 16;
 const leaseEvent = z.object({
   at: z.number(), kind: z.enum(['created', 'renewed', 'registration_failed', 'renewal_failed', 'unsubscribed', 'callback_gone']),
@@ -92,6 +95,7 @@ export class NotificationInbox {
   private readonly deviceReceipts = new Map<string,{id:string;runtime:string;until:number;notifications:Set<string>}>();
   private readonly timer: ReturnType<typeof setInterval>;
   private previousSharing = '';
+  private rotation?: {id: string; secret: string; until: number};
 
   constructor(path: string, sender: WebhookSender, hosts: string[], now = Date.now, routing?: DeliveryRouting) {
     this.routing = routing;
@@ -116,30 +120,47 @@ export class NotificationInbox {
    * malformed or stale lease after migration cannot restore legacy permission. */
   private sharingControl(activeOnly = true) {
     if (existsSync(this.controlPath) && !this.state.sharingManaged) this.save(true, {...this.state, sharingManaged: true});
+    let value: z.infer<typeof sharingControl>;
     try {
       if (statSync(this.controlPath).size > 1024) return undefined;
-      const value = sharingControl.parse(JSON.parse(readFileSync(this.controlPath, 'utf8')));
-      if (activeOnly && (!value.enabled || value.updatedAt > this.now() + 5_000 || value.updatedAt + 30_000 <= this.now())) return undefined;
-      return value;
+      value = sharingControl.parse(JSON.parse(readFileSync(this.controlPath, 'utf8')));
     } catch { return undefined; }
+    if (!activeOnly) return value;
+    const now = this.now();
+    if (!value.enabled || value.updatedAt > now + 5_000 || value.updatedAt + 30_000 <= now) return undefined;
+    // Bind a legacy or still-live receiver on first use. A new share can
+    // deliver and expire before the next periodic heartbeat check.
+    const saved = this.state.subscription;
+    if (saved && (!saved.sharingChoice || (saved.expiresAt > now && saved.sharingChoice !== value.id))) {
+      this.save(false, {...this.state, subscription: {...saved, sharingChoice: value.id}});
+    }
+    return value;
   }
   sharingIntent() {
     const control = this.sharingControl();
     const subscribed = !!this.active();
     return control ? {id: control.id, expiresAt: control.updatedAt + 30_000, subscribed,
       subscriptionExpiredAt: subscribed ? undefined : this.state.subscription?.expiresAt,
+      receiverReserved: !!this.state.subscription && this.reservedFor(control),
       activationStopped: this.state.activationStoppedFor === control.id} : undefined;
+  }
+  private reservedFor(control: z.infer<typeof sharingControl> | undefined) {
+    // Older Mac releases stored the verified callback without the choice ID.
+    // Missing, paused or stale controls cannot authorize a replacement.
+    const choice = this.state.subscription?.sharingChoice;
+    return !control || !choice || choice === control.id;
   }
   private sharingAllowed(id?: string) {
     const control = this.sharingControl();
     return !this.state.sharingManaged || !!control && control.epoch === id;
   }
   private refreshSharing() {
+    if (this.rotation && this.rotation.until <= this.now()) this.rotation = undefined;
     const intent = this.sharingIntent();
     const snapshot = JSON.stringify(intent ? [intent.id, intent.subscribed, intent.activationStopped] : null);
     if (snapshot !== this.previousSharing) {this.previousSharing = snapshot; this.changes.emit();}
   }
-  close() { clearInterval(this.timer); }
+  close() { clearInterval(this.timer); this.rotation = undefined; }
   private save(emit = true, next = this.state) {
     writeFileSync(`${this.path}.tmp`, JSON.stringify(next), { mode: 0o600 });
     renameSync(`${this.path}.tmp`, this.path);
@@ -270,11 +291,20 @@ export class NotificationInbox {
     const id = 'sub_' + createHash('sha256').update(JSON.stringify([session, eventName, p.delivery.url])).digest('hex').slice(0, 32);
     const requestedAt = this.now(), renewal = this.state.subscription?.id === id;
     const request = {requestedAt, requestedTtlMs: p.ttlMs};
-    const sub = { id, url: p.delivery.url, secret: p.delivery.secret, expiresAt: requestedAt + (p.ttlMs ?? 3_600_000) };
+    // Only a verified subscribe may grant a new deadline. Keep the saved one
+    // across updates and never grant more than the receiver requested.
+    const lifetime = Math.min(p.ttlMs ?? maxLeaseMs, maxLeaseMs);
+    const sub = { id, url: p.delivery.url, secret: p.delivery.secret, expiresAt: requestedAt + lifetime };
     const check = { url: sub.url, cancelled: false };
     const ensureCompatible = () => {
-      const active = this.active();
-      if (active && active.id !== id) throw new SubscriptionResponseError('subscription_conflict');
+      // A lapse suspends delivery. It is not permission for a different task
+      // to take over an existing Mac share when several tasks refresh at once.
+      // A matching unsubscribe or terminal callback releases that binding.
+      const saved = this.state.subscription;
+      if (saved && saved.id !== id && (saved.expiresAt > this.now() ||
+          ((this.state.sharingManaged || existsSync(this.controlPath)) && this.reservedFor(this.sharingControl())))) {
+        throw new SubscriptionResponseError('subscription_conflict');
+      }
     };
     try {
       ensureCompatible();
@@ -286,9 +316,18 @@ export class NotificationInbox {
         if (sub.expiresAt <= this.now()) throw new SubscriptionResponseError('subscription_expired');
         const previous = this.state.subscription;
         const receipt = previous?.id === id ? previous.receipt : undefined;
-        this.save(true, { ...this.state, subscription: {...sub, ...(this.routing ? {receipt: receipt ?? randomUUID()} : {})},
+        const sharingChoice = this.sharingControl()?.id ?? (previous?.id === id ? previous.sharingChoice : undefined);
+        this.save(true, { ...this.state, subscription: {...sub, sharingChoice, ...(this.routing ? {receipt: receipt ?? randomUUID()} : {})},
           leaseHistory: this.leaseHistory({...request, kind: previous?.id === id ? 'renewed' : 'created', expiresAt: sub.expiresAt}),
           activationStoppedFor: undefined });
+        // A receiver can still be switching keys when the first event arrives.
+        // Overlap only on this live callback. Never persist the old key, carry
+        // it across a lapse, or extend the overlap on an identical retry.
+        const now = this.now();
+        if (!previous || previous.id !== id || previous.expiresAt <= now) this.rotation = undefined;
+        else if (previous.secret !== sub.secret) {
+          this.rotation = {id, secret: previous.secret, until: Math.min(now + rotationMs, previous.expiresAt, sub.expiresAt)};
+        } else if (this.rotation) this.rotation.until = Math.min(this.rotation.until, sub.expiresAt);
         // A slower, earlier verification must not roll back a newer signing
         // secret or lifetime. Set iteration follows request order.
         for (const earlier of this.pendingChecks) {
@@ -320,6 +359,7 @@ export class NotificationInbox {
         const intent = this.sharingControl(false);
         this.save(true, { ...this.state, subscription: undefined, activationStoppedFor: intent?.id ?? this.state.activationStoppedFor,
           leaseHistory: this.leaseHistory({kind: 'unsubscribed', expiresAt: this.state.subscription?.expiresAt}) });
+        this.rotation = undefined;
       }
       return {};
     });
@@ -353,9 +393,12 @@ export class NotificationInbox {
       const event = { eventId: `evt_notification_${p.id}`, name: eventName, timestamp: p.observed_at,
         data: { session_id: session, notification_id: p.id, ...(audience ? {recipient_receipt:audience} : {}) }, cursor: null };
       try {
-        const result = await this.sender.send(sub, event.eventId, event);
+        const previous = this.rotation;
+        const result = await this.sender.send(sub, event.eventId, event,
+          previous?.id === sub.id && previous.until > this.now() ? previous.secret : undefined);
         n.status = result.status >= 200 && result.status < 300 ? 'accepted' : 'failed';
         if (result.status === 410) {
+          this.rotation = undefined;
           this.cancelPending(sub.url);
           this.state.leaseHistory = this.leaseHistory({kind: 'callback_gone', expiresAt: sub.expiresAt});
           delete this.state.subscription;

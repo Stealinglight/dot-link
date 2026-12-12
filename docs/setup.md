@@ -229,6 +229,8 @@ You can leave notification sharing on when you update or restart your Mac. The M
 
 An enabled task can outlast its registration. After expiry, delivery pauses until the receiver registers again. Dot Link asks Dot to renew the same receiver and protects it from replacement by another task during the same sharing choice. If Dot cannot identify that receiver, the request can remain unresolved. On first setup, Dot can establish reception only if it can verify there is no matching task or explicit stop. A reminder never asks for a new task. Restarting the Mac app does not reset the retry limit. Notifications missed during an interruption are not replayed.
 
+Only if the original notification task was permanently deleted and its registration has expired, turn **Share all Mac notifications with Dot** off and back on to allow a new receiver. This starts a new sharing choice. Leave sharing on for normal updates, temporary disconnections and renewals. If several tasks remain, keep them unchanged until the receiver can be identified.
+
 ## Location sharing
 
 Requires Mac 0.4.0 or later and Even 0.2.23 or later.

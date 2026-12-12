@@ -59,7 +59,7 @@ const record = notificationInput.omit({sharing_id: true}).extend({
   conversation: z.string().optional(), signal_id: z.string().uuid().optional(), audience:z.string().uuid().optional(), sharing_epoch:z.string().uuid().optional(), device_owner:z.string().optional(),
 });
 const schema = z.object({ version: z.literal(1),
-  connection: z.object({choice:z.string().uuid(), recipient:z.string().min(1)}).optional(),
+  connection: z.object({choice:z.string().uuid(), recipient:z.string().min(1), rejectedLease:z.number().optional()}).optional(),
   subscription: subscription.optional(), leaseHistory: z.array(leaseEvent).max(leaseHistoryLimit).optional(),
   notifications: z.array(record).max(100), sharingManaged: z.boolean().optional(), activationStoppedFor: z.string().uuid().optional(), legacyRecipient:z.string().nullable().optional() });
 type State = z.infer<typeof schema>;
@@ -283,7 +283,10 @@ export class NotificationInbox {
     if (!recipient) return;
     const bound = this.state.connection;
     if (bound?.choice === control.id) {
-      if (bound.recipient === recipient) return recipient;
+      if (bound.recipient === recipient) {
+        if (bound.rejectedLease !== undefined && bound.rejectedLease === bridge.inputDestination()?.expiresAt) return;
+        return recipient;
+      }
       mismatch?.();
       return;
     }
@@ -329,7 +332,7 @@ export class NotificationInbox {
     if (n.conversation) {
       const control = this.sharingControl();
       const recipient = this.conversationFor(control);
-      return !!recipient && !!receipt && originalId === n.id && receipt === n.audience &&
+      return n.status !== 'failed' && !!recipient && !!receipt && originalId === n.id && receipt === n.audience &&
         control?.epoch === n.sharing_epoch && n.conversation === this.conversationBinding(recipient);
     }
     if (this.bridge) return false;
@@ -635,9 +638,16 @@ export class NotificationInbox {
           conversation:this.conversationBinding(recipient), signal_id:randomUUID(), audience:randomUUID(), sharing_epoch:control.epoch};
         this.save(true,{...this.state, notifications:[...this.state.notifications,item].slice(-100)});
         try {
+          const connection = this.state.connection;
+          const lease = this.bridge.inputDestination();
           const status = this.permitted(item,item.audience,item.id) &&
             await this.bridge.signalNotification(recipient,item.signal_id!,item.id,item.audience!,p.observed_at);
           item.status = status && status >= 200 && status < 300 ? 'accepted' : 'failed';
+          // Honor a gone callback across restarts. A verified conversation
+          // renewal can receive new items. Never invalidate other sources.
+          if (status === 410 && connection && connection === this.state.connection && lease) {
+            connection.rejectedLease = lease.expiresAt;
+          }
         } catch { item.status = 'failed'; }
         this.save();
         return {notification_id:item.id, status:item.status};

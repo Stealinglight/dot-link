@@ -13,7 +13,7 @@ import {LocationContext} from '../server/location.ts';
 import {NotificationInbox} from '../server/notifications.ts';
 import {WebhookSender} from '../server/webhook.ts';
 
-async function fixture(t: TestContext, scenario?: 'registered' | 'missing proof' | 'with location') {
+async function fixture(t: TestContext, scenario?: 'registered' | 'missing proof' | 'with location' | 'gone') {
   const root = mkdtempSync(join(tmpdir(), 'notification-continuity-'));
   let time = Date.now();
   const now = () => time;
@@ -34,10 +34,12 @@ async function fixture(t: TestContext, scenario?: 'registered' | 'missing proof'
     const event = JSON.parse(raw);
     if (event.type === 'verification') return {status: 200, body: JSON.stringify({challenge: event.challenge})};
     events.push({...event, url});
+    if (scenario === 'gone' && event.data.source === 'mac_notification' && events.length === 1) return {status:410, body:'{}'};
     return {status: 202, body: '{}'};
   });
   function start() {
-    const mac = new G2DeliveryAvailability(() => false);
+    // This fixture has no connected glasses. Resolve the offline route immediately.
+    const mac = new G2DeliveryAvailability(() => false, undefined, undefined, 0);
     const routing = new DeliveryRouting(join(root, 'routing.json'), mac, owner => owner === 'device');
     const bridge = new Bridge(join(root, 'bridge.json'), sender, hosts, undefined, {now, routing});
     const inbox = new NotificationInbox(join(root, 'notifications.json'), sender, hosts, now, routing);
@@ -163,6 +165,25 @@ test('a native restart preserves the sharing choice but fences old items and con
   assert.equal(f.events.length, 2);
 });
 
+test('a gone notification callback blocks only that lease and never cancels ordinary conversation', async t => {
+  const f = await fixture(t, 'gone');
+  const voice = f.relay.bridge.inputDestination();
+  const failed = await f.notify();
+  await f.restart();
+  assert.deepEqual(f.relay.bridge.inputDestination(), voice);
+  assert.equal((await f.tool('get_status')).notificationReception, 'unavailable');
+  await assert.rejects(f.relay.inbox.submit(f.item()), /connection unavailable/);
+  const id = randomUUID();
+  await f.relay.bridge.submit({id, text:'Still here?'}, 'device');
+  assert.equal(f.events.length, 2);
+  assert.equal(f.events[1].data.utterance_id, id);
+  f.advance(100);
+  await f.relay.bridge.subscribe(f.voice);
+  assert.deepEqual((await f.tool('get_pending_notifications', failed.source)).notifications, []);
+  const fresh = await f.notify();
+  assert.equal((await f.tool('get_pending_notifications', fresh.source)).notifications.length, 1);
+});
+
 test('first enable uses just the existing conversation while the owner is silent', async t => {
   const f = await fixture(t);
   assert.equal(f.relay.inbox.deliveryStatus({ids:[]}).notificationUpgradeUnconfirmed, undefined);
@@ -262,6 +283,28 @@ test('a speech-only receiver exiting on an app action stays unconfirmed after ex
   assert.equal(item.announced_at, undefined);
   assert.equal(f.events.length, 1);
   assert.deepEqual(f.relay.bridge.history(), []);
+});
+
+test('the existing speech workflow answers only the real question while a notification awaits a decision', async t => {
+  const f = await fixture(t);
+  const {input} = await f.notify();
+  const speech = async () => (await f.tool('get_pending_utterances')).utterances;
+  assert.deepEqual(await speech(), []);
+  assert.deepEqual(f.relay.bridge.history('device'), []);
+  const id = randomUUID(), text = 'Which entrance?';
+  await f.relay.bridge.submit({id, text}, 'device');
+  const questions = await speech();
+  assert.equal(questions.length, 1);
+  assert.equal(questions[0].utterance_id, id);
+  assert.equal(questions[0].text, text);
+  const reply = await f.tool('reply_to_g2', {utterance_id:questions[0].utterance_id, text:'South.'});
+  const granted = await f.tool('claim_owner_chat_delivery', {receipt:reply.receipt});
+  assert.equal(granted.utterance_id, id);
+  assert.equal(granted.text, 'South.');
+  assert.deepEqual(await speech(), []);
+  assert.deepEqual(f.relay.bridge.history('device').map(m => m.id), [id]);
+  assert.equal(f.relay.inbox.deliveryStatus({ids:[input.id]}).notifications[0].dot_read_at, undefined);
+  assert.equal((await f.tool('get_status')).notificationSubscribed, false);
 });
 
 test('an idle conversation can process a verified app action before exiting on no speech', async t => {

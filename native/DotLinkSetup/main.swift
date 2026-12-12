@@ -741,7 +741,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
               Date() >= connectionCheckAt else { return }
         connectionCheckAt = Date().addingTimeInterval(connectionCheckDelay)
         connectionCheckDelay = min(60, connectionCheckDelay * 2)
-        if step == "reconnecting" && yes("bridge") && yes("tunnelCatalogFailed") && !triedStartupTunnelRecovery {
+        if !showingNotifications && step == "reconnecting" && yes("bridge") && yes("tunnelCatalogFailed") && !triedStartupTunnelRecovery {
             triedStartupTunnelRecovery = true
             perform("recover-startup-tunnel")
         } else {

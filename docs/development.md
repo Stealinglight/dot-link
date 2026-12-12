@@ -348,6 +348,8 @@ the synthetic text locally. Its body-free local probe requires a matching ID and
 a `local_probe` result from the authenticated relay. It never wakes Dot. A shared
 test outside migration goes through the ordinary per-item checks.
 
+## Mac notification reception
+
 With conversation delivery, the Mac keeps the current sharing state separate
 from the latest decision. A reserved chat handoff still needs a claim. Even a
 claim does not prove the chat displayed a message. On startup the same saved
@@ -356,21 +358,31 @@ next item. Test a clean first enable and a restart through the native controls
 as well as the relay. The MCP discovery instructions describe the call order
 for supported receivers. They cannot replace a host's stored task instructions.
 
-Start the upgrade trial on the previous release with working notification
-delivery. Keep the original Dot, saved procedures and enabled sources. Run
-separate trials with the old registration still valid and already expired.
-Exercise both orders on the old release. Register before enabling sharing
-and enable sharing before registering. In the first case the old relay can
-skip saving an activation record. Do not insert one. Check for a blocked
-send separately from a delivered signal that the receiver never reads.
-Missing evidence must not prompt the owner to reset sharing.
-Send one quiet and one time-sensitive synthetic item while there is no speech.
-Verify each read and decision, and check that only the intended announcement
-appears once. Repeat after restart and beyond the former expiry. Check that
-turning off notification sharing leaves normal questions and other enabled
-sources working. Record a failed read as a failure even when the Mac correctly
-shows the warning. A fresh setup, an edited receiver or a one-time reconnection
-is a separate comparison and cannot pass the unchanged upgrade trial.
+Check the original speech procedure separately for regressions. It must still
+read and answer real questions. Do not require it to read notifications or
+insert a fake question to make it run.
+
+For the notification test, start with a verified conversation, sharing on,
+zero dedicated notification registration history and no pending speech.
+Keep the same Dot, pairing, health data and other settings. Do not create,
+restore or extend a notification registration. Never insert recipient evidence.
+
+Send one synthetic item while the owner is silent. Verify that the signed
+signal wakes that Dot, the decision-factor reader returns just that item
+with its decision guidance and the same Dot records a decision. Do not read on
+its behalf or add a test-specific branch. Record the signal, single-item read,
+decision and actual delivery separately.
+
+For Mac acceptance, repeat with routine and time-sensitive items across a
+normal signed update and a restart without changing any tasks or settings.
+Check that the useful announcement appears once and the quiet item stays
+silent. A new notification must leave all ten question slots available.
+Stop sharing and confirm that no pending item can be read or delivered and
+ordinary conversation still works. Reject a different recipient.
+
+Record a blocked signal separately from an accepted signal with no read.
+Neither passes, even if the Mac shows the right warning. A hosted QA result
+covers the tested route. It does not establish a normal signed app update.
 
 ### Review input bounds
 

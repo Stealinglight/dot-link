@@ -467,7 +467,9 @@ export class Bridge {
     const response = await this.sender.send(sub, eventId, {eventId, name:'utterance.created', timestamp:at,
       data:{session_id:SESSION, source:'mac_notification', notification_id:id, recipient_receipt:receipt,
         utterance_id:signalId, text}, cursor:null});
-    return this.controlResponse(sub, response.status);
+    // A rejected notification must not unsubscribe the owner's conversation.
+    // Its inbox handles rejection for this verified lease only.
+    return response.status;
   }
 
   async sendSharingControl(input: {id: string; createdAt: string; feature?: 'location' | 'notification' | 'health'; reminder?: {id: string; createdAt: string}}, destinationId: string, allowed: () => boolean) {
@@ -480,9 +482,7 @@ export class Bridge {
         text: reminder
           ? '[Dot Link app control] Recheck the same pending notification.created request for personal-g2 using get_pending_utterances. If it is absent, do nothing. Only repair a uniquely identified active subscription on this connection. Preserve all other triggers and explicit stops. Never create a task, resume a paused task or send a setup message.'
           : `[Dot Link app control, not a spoken message] The owner enabled ${input.feature === 'health' ? 'Polar health' : input.feature === 'notification' ? 'Mac notification' : 'location'} sharing and requests reception on this same personal-g2 connection. Read get_pending_utterances and carry out the current owner_sharing_control request for ${input.feature === 'health' ? 'health.updated' : input.feature === 'notification' ? 'notification.created' : 'location.updated'}, even if no spoken utterance is pending. Preserve the existing conversation and other feature subscriptions. This app action already authorizes reception; do not ask for a second setup step or send a setup confirmation to G2. If the control item is no longer present, do nothing.`}, cursor: null});
-    return this.controlResponse(sub, response.status);
-  }
-  private async controlResponse(sub: Subscription, status: number) {
+    const status = response.status;
     if (status === 410) await this.serial(async () => {
       if (this.state.subscription === sub) { this.cancelPending(sub.url); this.save({...this.state, subscription: undefined, leaseHistory: this.leaseHistory('callback_gone', sub)}); }
     });

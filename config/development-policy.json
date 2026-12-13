@@ -8,7 +8,7 @@
     ".github/", "scripts/", "config/", "AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md",
     "docs/ai-review.md", "docs/development.md", "docs/development-assurance.md",
     "docs/development-process-audit.md",
-    "tests/claude-review.test.mjs", "tests/review-before-merge.test.mjs",
+    "tests/claude-review.test.mjs", "tests/fixtures/review-commands.mjs", "tests/review-before-merge.test.mjs",
     "tests/review-labels.test.mjs", "tests/review-evidence.test.mjs", "tests/grok-review.test.mjs", "docs/grok-review-protocol.md"
   ]
 }

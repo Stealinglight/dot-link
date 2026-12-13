@@ -1,10 +1,8 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.7</title><sparkle:version>154</sparkle:version><sparkle:shortVersionString>0.6.7</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Dot now uses your existing conversation to read new shared Mac notifications, even when you haven't asked a question. Tell Dot which ones you want to hear about. You no longer need a separate notification task.
-- The Mac menu and notification settings show whether sharing is active and how Dot handled the latest notification.
-- Leave working sharing and Accessibility access on. If Dot Link can't verify the previous Dot, check which Dot is connected before turning notification sharing off and back on.
-- Older instructions that tell Dot to stop when there is no question can still prevent it from reading notifications. The update leaves your saved instructions unchanged.
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.7-154/Dot-Link-0.6.7-154-arm64.zip" sparkle:installationType="application" sparkle:edSignature="ey6FFh5HvZcN67mqmGz4Klxv2fp0iNUW4A8RAKSopXFHhxPvWv+LH70ubKXUdjeEMHj5CEjCMoY6Uu2hqCpuCQ==" length="70184616" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: I349M7huQqANY1HZsSuUWvO8rfB2M5BwaTe30Ubo2xmVYB3mOwxAxAuijTX7ViFq+mA+c91zykw+0s2wT3P2Dw==
-length: 1708
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.8</title><sparkle:version>155</sparkle:version><sparkle:shortVersionString>0.6.8</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Dot can use changes in the Polar records you already share to tailor everyday suggestions to your plans. No extra setup is needed.
+- When something changes from your usual pattern, Dot can check in once if it would help. You can ask Dot for quiet at any time.
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.8-155/Dot-Link-0.6.8-155-arm64.zip" sparkle:installationType="application" sparkle:edSignature="wfMyWqIIZVIRSX6Fpq/kWRTnxmPQ+4rK5NylkUosDV8qDi/m9xZbonnXL3O9EDcDeBkreNbUisnOSn0dTOEOBw==" length="70187179" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: 0uLkWPha8S0cSdiTZ0xT80kFQTBurbJKU0XCTwLLL4pxBytx6ggcJOZOhJeSOYAQVSKjH1uiW9jp5CmLwRmmCQ==
+length: 1291
 -->

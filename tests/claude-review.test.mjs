@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {integrationMarker} from '../scripts/integration-review.mjs';
 const script = resolve('scripts/claude-review.mjs');
@@ -26,71 +27,10 @@ function fixture(options = {}) {
   data.comments = data.comments.map(r => ({node_id: 'comment' + r.id, updated_at: '2026-10-17', revision_verified: true, revision_author: r.user, ...r}));
   const event = options.event || {action: 'opened', issue: data.issue, sender: user};
   writeFileSync(join(dir, 'event.json'), JSON.stringify(event));
-  writeFileSync(join(dir, 'gh'), `#!/usr/bin/env node
-const fs = require('node:fs');
-const a = process.argv.slice(2), p = a[1];
-const f = JSON.parse(fs.readFileSync('fixture.json'));
-if(p === 'graphql') {
- const id = a.find(x => x.startsWith('id=')).slice(3);
- const row = [...f.comments, ...(f.childComments || [])].find(x => x.node_id === id);
- const actor = user => ({__typename:user.type,login:user.login,databaseId:user.id});
- console.log(JSON.stringify({data:{node:row ? {id,body:row.body,updatedAt:row.updated_at,lastEditedAt:row.editor ? row.updated_at : null,author:actor(row.user),editor:row.editor ? actor(row.editor) : null} : null}})); process.exit(0);
-}
-const endpoint = p.replace('repos/YusukeIt0/dot-link/', '');
-if (Object.hasOwn(f.responses || {}, endpoint)) { console.log(JSON.stringify(f.responses[endpoint])); process.exit(0); }
-if (!a.includes('--input') && f.failRead && p.includes(f.failRead)) { console.error('simulated API failure'); process.exit(1); }
-if(a.includes('--input')) {
- const body = JSON.parse(fs.readFileSync(0, 'utf8'));
- if(body.body && (body.body.length > 65536 || Buffer.byteLength(body.body)>65536)) { console.error('comment too large'); process.exit(1); }
- fs.appendFileSync('writes.jsonl', JSON.stringify({path:p,body})+'\\n');
- if(p.includes('/labels')) { if(f.failLabels) process.exit(1); console.log('{}'); process.exit(0); }
- const row = {id:999,node_id:'comment999',updated_at:'2026-10-17',revision_verified:true,revision_author:{id:98765,login:'dotsweeper[bot]',type:'Bot'},user:{id:98765,login:'dotsweeper[bot]',type:'Bot'},body:body.body,html_url:'https://github.com/YusukeIt0/dot-link/issues/12#issuecomment-999'};
- if(p.endsWith('/comments/999')) f.comments=f.comments.filter(x=>x.id!==999);
- f.comments.push(row); fs.writeFileSync('fixture.json',JSON.stringify(f));
- console.log(JSON.stringify(row));
-} else if(a.includes('Accept: application/vnd.github.diff')) { if(f.failDiff) process.exit(1); process.stdout.write(f.diff); }
-else if(p.endsWith('/commits/main')) { f.mainReads=(f.mainReads||0)+1; if(f.changeAfterMainReads && f.mainReads>f.changeAfterMainReads) f.main='c'.repeat(40); fs.writeFileSync('fixture.json',JSON.stringify(f)); console.log(JSON.stringify({sha:f.main})); }
-else if(p.includes('/commits/')) { console.log(JSON.stringify({sha:f.baseSha || f.pr.base.sha})); }
-else if(p.includes('/actions/workflows/claude-review.yml/runs')) console.log(JSON.stringify(f.reviewRuns || {total_count:1,workflow_runs:[{conclusion:null,created_at:new Date().toISOString()}]}));
-else if(p.includes('/timeline?')) console.log(JSON.stringify([f.timeline || []]));
-else if(p.includes('/events?')) console.log(JSON.stringify([f.events || []]));
-else if(p.includes('/pulls/') && p.includes('/comments?')) console.log(JSON.stringify([f.inlineComments || []]));
-else if(p.includes('/reviews?')) console.log(JSON.stringify([f.reviews || []]));
-else if(p.includes('/issues/73/comments?')) console.log(JSON.stringify([f.scopeComments || []]));
-else if(p.includes('/comments?')) console.log(JSON.stringify([f.comments]));
-else if(p.endsWith('/issues/73')) console.log(JSON.stringify(f.scopeIssue));
-else if(p.includes('/issues?')) console.log(JSON.stringify(f.related || []));
-else if(p.includes('/actions/runs/') && p.includes('/jobs?')) console.log(JSON.stringify([{jobs:f.reviewJobs || ['intake','review','report'].map(name=>({name,status:'completed',conclusion:'success'}))}]));
-else if(p.includes('/actions/runs/')) console.log(JSON.stringify(f.reviewRun || {id:1234,path:'.github/workflows/claude-review.yml',repository:{full_name:'YusukeIt0/dot-link'},status:'completed',conclusion:'success',run_attempt:1}));
-else if(p.includes('/actions/workflows/ci.yml/runs')) console.log(JSON.stringify({workflow_runs:f.ciRuns || []}));
-else if(p.includes('/issues/comments/')) console.log(JSON.stringify(f.command));
-else if(p.includes('/collaborators/')) console.log(JSON.stringify({permission:f.permission}));
-else if(p.includes('/files?')) console.log(JSON.stringify([{filename:'src/main.ts'}]));
-else if(p.includes('/pulls/')) console.log(JSON.stringify(f.pr));
-else {
- f.issueReads=(f.issueReads||0)+1;
- const update=f.atIssueRead?.[f.issueReads];
- if(update) { if(update.issue) f.issue={...f.issue,...update.issue}; if(update.pr) f.pr={...f.pr,...update.pr}; if(update.newOwner) f.comments=f.comments.map(x=>({...x,body:x.body.replace(/dot-link-review-owner:[0-9:]+/, 'dot-link-review-owner:'+update.newOwner)})); }
- fs.writeFileSync('fixture.json',JSON.stringify(f)); console.log(JSON.stringify(f.issue));
-}
-`, {mode: 0o700});
-  writeFileSync(join(dir, 'git'), `#!/usr/bin/env node
-const fs = require('node:fs'), args=process.argv.slice(2);
-const f=JSON.parse(fs.readFileSync('fixture.json'));
-fs.appendFileSync('git.jsonl',JSON.stringify(args)+'\\n');
-const publicSource='https://github.com/YusukeIt0/dot-link.git';
-if(args.includes('fetch') && f.failFetch) process.exit(1);
-if(args.includes('fetch') && !args.includes(publicSource)) process.exit(0);
-if(f.gitDirectory) {
-  const from=args.indexOf(publicSource);
-  if(from>=0) args[from]=require('node:url').pathToFileURL(f.gitDirectory).href;
-  process.stdout.write(require('node:child_process').execFileSync('git',args,{
-    cwd:f.gitDirectory,env:{...process.env,PATH:process.env.PATH.split(':').slice(1).join(':')}
-  }));
-}
-else if(args[0]==='diff') process.stdout.write(f.baseDiff || '');
-else process.exit(2);
-`, {mode:0o700});
+  const commands = resolve('tests/fixtures/review-commands.mjs');
+  for (const name of ['gh', 'git']) {
+    writeFileSync(join(dir, name), `#!/bin/sh\nexec "$DOT_LINK_TEST_NODE" "$DOT_LINK_TEST_COMMANDS" ${name} "$@"\n`, {mode: 0o700});
+  }
   writeFileSync(join(dir, 'fixture.json'), JSON.stringify(data));
   let outputs = {};
   const run = (mode, env = {}) => {
@@ -108,7 +48,12 @@ else process.exit(2);
       if (key.startsWith('REVIEW_') && !prepareEnvKeys.has(key)) delete runEnv[key];
     }
     Object.assign(runEnv, env);
-    const r = spawnSync(process.execPath, [script, mode], {cwd: dir, encoding:'utf8', env:runEnv});
+    // Preserve a separate process, environment and working directory per stage.
+    // Only the external command fixtures run inside that child.
+    const preload = options.cli ? [] : ['--import', pathToFileURL(commands).href];
+    runEnv.DOT_LINK_TEST_NODE = process.execPath;
+    runEnv.DOT_LINK_TEST_COMMANDS = commands;
+    const r = spawnSync(process.execPath, [...preload, script, mode], {cwd: dir, encoding:'utf8', env:runEnv});
     const out = Object.fromEntries(readFileSync(join(dir, 'output'), 'utf8').trim().split('\n').filter(Boolean).map(x => x.split('=')));
     outputs = {...outputs, ...out};
     return {...r, outputs: out};
@@ -121,8 +66,14 @@ else process.exit(2);
 function use(t, options) { const f = fixture(options); t.after(f.cleanup); return f; }
 function success(r) { assert.equal(r.status, 0, r.stderr); }
 
-test('issue lifecycle acknowledges, prepares and updates one bot comment', t => {
-  const f=use(t); success(f.run('intake')); success(f.run('prepare')); success(f.run('report'));
+test('issue lifecycle acknowledges, prepares and updates one bot comment identically through CLI and preloaded fixtures', t => {
+  const f=use(t), cli=use(t,{cli:true});
+  for (const stage of ['intake','prepare','report']) {
+    const fast=f.run(stage), external=cli.run(stage);
+    success(fast); success(external);
+    assert.deepEqual(fast.outputs,external.outputs);
+    assert.deepEqual(f.writes(),cli.writes());
+  }
   assert.equal(f.read().comments.length, 1);
   assert.match(f.read().comments[0].body, /Complete/);
   assert.equal(f.writes().at(-1).path, 'repos/YusukeIt0/dot-link/issues/comments/999');

@@ -104,7 +104,8 @@ test('health events and activation direct combined evidence through the combined
  assert.deepEqual(healthEvent.payloadSchema.required,['session_id','update_id']);
  for(const text of [healthEvent.description,pending[0].text]) {
   assert.match(text,/changed_categories/);
-  assert.match(text,/respond_to_context.*activity_id equal to update_id/);
+  assert.match(text,/finish without reading data or calling a response tool/);
+  assert.match(text,/After a read.*respond_to_context.*activity_id equal to update_id.*silent/);
  }
 });
 

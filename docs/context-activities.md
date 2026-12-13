@@ -481,7 +481,11 @@ not count. An empty list means no new or revised observation. A subscription
 snapshot or older relay can omit the list. The hint contains no measurements
 and says nothing about when a change happened or whether it matters.
 
-Start with the category most likely to help now. In ordinary conversation,
+If the conversation already settles an update, for example during an agreed
+quiet period, finish without a lookup or a response call. Recording silence
+requires a read receipt. Never fetch data just to obtain one.
+
+Otherwise start with the category most likely to help now. In ordinary conversation,
 start from the person's goal even if no event arrived. Add another source only
 when it could change the interpretation, timing or options. Compare like
 periods with the person's own pattern. A single category may suffice. Check

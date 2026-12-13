@@ -18,7 +18,7 @@ import { heartRateGuidance, type HeartRateSummary } from './heart-rate.ts';
 import { connectionSchema, PolarAPI, POLAR_REDIRECT, PolarError, type PolarConnection } from './polar.ts';
 import { type ActivityHourCounts, activityHours, classifiedSleep, matchesPolarWindow, needsPhoneClock, parsePolarHistoryQuery, polarQueryCategories, polarClockReferences, projectHeartRates, selectPolarHistory, type PolarHistoryQuery, type PolarHistoryInput } from './history.ts';
 import type { PhoneTimeRead } from '../history/phone-time.ts';
-import { healthCheckIn, healthPresentation, healthReadSelection, healthUpdatePresentation, healthUpdateRead, polarHistorySelection, sleepMetrics, recoveryMetrics, activityCoverage } from './guidance.ts';
+import { healthCheckIn, healthPresentation, healthReadSelection, healthUpdatePresentation, healthUpdateDecision, healthUpdateRead, polarHistorySelection, sleepMetrics, recoveryMetrics, activityCoverage } from './guidance.ts';
 /** Shared by tool discovery and each available read, not dependent on chat memory. */
 export const healthInterpretationPurpose = 'Use permitted Polar records when they help you understand the person, including possible fatigue, tension or energy they have not explicitly named.';
 
@@ -73,7 +73,7 @@ const eventArgs=z.object({session_id:z.literal(SESSION)}).strict();
 const delivery=z.object({mode:z.literal('webhook'),url:z.string().max(2048),secret:z.string().max(100)}).strict();
 const rejected=()=>new ToolRejection('health_access_changed','Health access changed. Re-read permitted context; do not send a stale answer through another tool.');
 
-export const healthEvent={name:EVENT,description:`Shared Polar records changed. ${healthUpdateRead} Read get_health_context within this activity when useful. Use respond_to_context once with activity_id equal to update_id for an announcement or explicit silence after reading. Include all contributing receipts. ${healthInterpretationPurpose}`,delivery:['webhook'],
+export const healthEvent={name:EVENT,description:`Shared Polar records changed. ${healthUpdateDecision} ${healthUpdateRead} Read get_health_context within this activity when useful. ${healthInterpretationPurpose}`,delivery:['webhook'],
   inputSchema:{type:'object',properties:{session_id:{type:'string',const:SESSION}},required:['session_id'],additionalProperties:false},
   payloadSchema:{type:'object',properties:{session_id:{type:'string',const:SESSION},update_id:{type:'string'},
     changed_categories:{type:'array',items:{type:'string',enum:categories},maxItems:categories.length,uniqueItems:true}},required:['session_id','update_id'],additionalProperties:false}};

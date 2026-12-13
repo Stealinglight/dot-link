@@ -45,10 +45,10 @@ extension NotificationStatus {
     var helpKey: String? {
         switch self {
         case .permission: return "mac.notification_access_help"
-        case .recipientMismatch: return "mac.notification_recipient_mismatch_help"
+        case .recipientMismatch, .recipientUnverified: return "mac.notification_recipient_mismatch_help"
         case .upgradeWaiting, .upgradeUnconfirmed: return "mac.notification_upgrade_help"
         case .expiredWaiting: return "mac.notification_renewal_waiting"
-        case .expiredFailed, .failed, .recipientUnverified: return "mac.notification_observing_only"
+        case .expiredFailed, .failed: return "mac.notification_observing_only"
         default: return nil
         }
     }

@@ -252,7 +252,7 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
             precondition(controller.testSummary(now: now) == sut.tr("mac.notification_test_detected_local"))
             let newChoice = sut.tr("mac.notification_recipient_mismatch_help")
             precondition(!newChoice.isEmpty && !newChoice.hasPrefix("mac."))
-            precondition(NotificationStatus.recipientUnverified.helpKey == "mac.notification_observing_only")
+            precondition(NotificationStatus.recipientUnverified.helpKey == "mac.notification_recipient_mismatch_help")
             precondition(NotificationStatus.recipientUnverified.indicator == .attention)
             for state in NotificationStatus.allCases + [.permission, .recipientMismatch, .recipientUnverified, .conversationUnavailable,
                                                          .recipientMismatch, .stopped, .expiredFailed, .ready] {
@@ -266,7 +266,7 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
                 precondition(secondary.isHidden == !(latest + upgrading).contains(state))
                 precondition(secondary.stringValue == (state.latestKey(stage: nil).map { sut.tr($0) } ?? ""))
                 precondition(help.isHidden == (state.helpKey == nil))
-                precondition((help.stringValue == newChoice) == (state == .recipientMismatch))
+                precondition((help.stringValue == newChoice) == (state == .recipientMismatch || state == .recipientUnverified))
                 precondition(controller.sharingIntentID == choice && controller.shareAllNotifications == enabled && controller.paused == paused)
                 precondition(help.stringValue.contains("Dot Link.app") == (state == .permission))
                 precondition(help.stringValue.contains("−") == (state == .permission))

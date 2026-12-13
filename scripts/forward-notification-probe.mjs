@@ -20,7 +20,10 @@ async function api(path, token, body) {
   if (!r.ok) throw new Error(`Bridge returned HTTP ${r.status}; no success implied`);
   return r.json();
 }
-if (!(await api('/api/status', deviceKey)).notificationSubscribed) throw new Error('Dot has not subscribed to notification.created; nothing sent');
+const state = await api('/api/status', deviceKey);
+if (state.notificationReception !== 'conversation') {
+  throw new Error('Notification reception unavailable; nothing sent');
+}
 const hash = createHash('sha256').update(`dot-notification-probe:${probeId}`).digest('hex');
 const id = probe.notificationID ?? `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-a${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
 // Preserve the fixed body as observed. Its original local-only text describes

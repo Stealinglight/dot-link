@@ -22,6 +22,19 @@ test('locale metadata controls selection, names and speech locale without changi
   }
 });
 
+test('the Mac setup message uses the conversation for shared notifications in every language', () => {
+  const key = 'mac.use_this_mac_s_dot_link_connection_to_receive_messages_from_my_even_g2_t';
+  for (const locale of supportedLanguages) {
+    const text = message(key, locale);
+    assert.doesNotMatch(text, /notification\.created/i, locale);
+    for (const field of ['personal-g2', 'get_status', 'utterance.created', 'get_pending_utterances', 'reply_to_g2',
+      'location.updated', 'respond_to_location', 'source=mac_notification', 'notification_id', 'recipient_receipt',
+      'get_pending_notifications', 'announce_notification_to_g2', 'set_notification_disposition']) {
+      assert.ok(text.includes(field), `${locale} setup message is missing ${field}`);
+    }
+  }
+});
+
 test('script, region, explicit selection and fallback agree with native locale fixtures', () => {
   for (const {preferred, saved, expected} of localeCases) {
     assert.equal(chooseLanguage(preferred, saved), expected, `${preferred} / ${saved}`);

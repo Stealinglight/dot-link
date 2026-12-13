@@ -41,7 +41,13 @@ async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500, brok
   const routing = new DeliveryRouting(path, mac, subject => subject === allowedOwner, diagnostics);
   const timing = new LatencyLog(join(directory, 'timing.jsonl'));
   const bridge = new Bridge(join(directory, 'bridge.json'), sender, hosts, timing, {now: () => now, routing});
-  const notifications = new NotificationInbox(join(directory, 'notifications.json'), sender, hosts, () => now, routing);
+  const notifications = new NotificationInbox(join(directory, 'notifications.json'), bridge, () => now);
+  let choice = randomUUID(), epoch = randomUUID();
+  const share = (enabled = true, fresh = false) => {
+    if (fresh) { choice = randomUUID(); epoch = randomUUID(); }
+    writeFileSync(join(directory, 'notification-sharing.json'),
+      JSON.stringify({version: 1, id: choice, epoch, updatedAt: now, enabled}));
+  };
   const server = bridgeServer(bridge, tokens, notifications, undefined, undefined, undefined, undefined, undefined, undefined, mac);
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -76,7 +82,7 @@ async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500, brok
     assert.ok(response.result, JSON.stringify(response.error));
   };
   await subscribe('utterance.created');
-  await subscribe('notification.created');
+  share();
   const fetchUpdates = (headers: Record<string,string> = deviceHeaders, signal?: AbortSignal) => http('/api/updates', 'device', undefined, headers, signal);
   async function nextChallenge(headers = deviceHeaders) {
     const signal = AbortSignal.timeout(6000);
@@ -107,17 +113,23 @@ async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500, brok
     assert.equal((await http('/api/utterances', 'device', {id, text}, deviceHeaders)).status, 200);
     return {id, text};
   }
-  async function notification() {
+  async function notification(read = true) {
     const id = randomUUID();
-    const n = {id, source_app: 'Fixture Schedule', title: 'Fixture departure', body: 'Use the south entrance.',
+    const n = {id, sharing_id: epoch, source_app: 'Fixture Schedule', title: 'Fixture departure', body: 'Use the south entrance.',
       observed_at: new Date(now).toISOString(), source_verification: 'accessibility'};
     assert.equal((await http('/api/notifications', 'notification', n)).status, 200);
     const signedEvent = events.find(e => e.data.notification_id === id);
     assert.ok(signedEvent?.data.recipient_receipt);
-    return {notification_id: id, recipient_receipt: signedEvent.data.recipient_receipt};
+    assert.equal(signedEvent.name, 'utterance.created');
+    const source = {notification_id: id, recipient_receipt: signedEvent.data.recipient_receipt};
+    if (read) {
+      const pending = await result('get_pending_notifications', source);
+      assert.deepEqual(pending.notifications.map((n: any) => n.notification_id), [id]);
+    }
+    return source;
   }
   return {path, directory, base, deviceToken:tokens.device, mac, routing, diagnostics, bridge, sender, events, http, rpc, tool, result, subscribe, fetchUpdates,
-    history, decide, question, notification, nextChallenge, advance(ms: number) {now += ms;}, replaceRuntime() {currentRuntime = 'e'.repeat(64);}};
+    history, decide, question, notification, nextChallenge, share, get epoch() { return epoch; }, advance(ms: number) {now += ms; share();}, replaceRuntime() {currentRuntime = 'e'.repeat(64);}};
 }
 
 test('the published Even companion finishes a handed-off question without announcing the answer on G2', async t => {
@@ -383,12 +395,12 @@ test('only an addressed notification timeout appears on its selected phone and a
 
 test('a signed notification selects one recipient, respects silence/defer and records no receipt on an ordinary history fetch', async t => {
   const f = await fixture(t);
-  const source = await f.notification(), quiet = await f.notification(), delayed = await f.notification();
+  const source = await f.notification(false), quiet = await f.notification(), delayed = await f.notification();
   const read = (params: object) => f.result('get_pending_notifications', params);
   const decide = (input: object, disposition: string) => f.result('set_notification_disposition', {...input, disposition});
   const noReceipt = await read({});
   assert.deepEqual(noReceipt.notifications, []);
-  assert.match(noReceipt.connection_guidance, /update the existing Dot Link plugin tools/);
+  assert.match(noReceipt.connection_guidance, /verified Mac notification event/);
   assert.deepEqual((await read({...source, recipient_receipt: randomUUID()})).notifications, []);
   const status = async (n: typeof source) => (await f.http('/api/notifications/status', 'notification', {ids: [n.notification_id]})).data.notifications[0];
   assert.equal((await status(source)).dot_read_at, undefined);
@@ -418,20 +430,17 @@ test('a signed notification selects one recipient, respects silence/defer and re
   assert.equal((await f.history()).length, 1);
 });
 
-test('renewal preserves pending notifications only for the same verified recipient and never replays a silent probe', async t => {
+test('conversation renewal preserves per-item access and never replays a silent probe', async t => {
   const f = await fixture(t);
-  const epoch = randomUUID();
-  writeFileSync(join(f.directory, 'notification-sharing.json'),
-    JSON.stringify({version: 1, id: randomUUID(), epoch, updatedAt: Date.now(), enabled: true}));
   const renew = async () => {
-    const response = await f.rpc('events/subscribe', {name: 'notification.created', arguments: scope, ttlMs: 1000,
-      delivery: {mode: 'webhook', url: 'https://callback.example.test/notification.created', secret: 'whsec_' + randomBytes(32).toString('base64')}});
+    const response = await f.rpc('events/subscribe', {name: 'utterance.created', arguments: scope, ttlMs: 1000,
+      delivery: {mode: 'webhook', url: 'https://callback.example.test/utterance.created', secret: 'whsec_' + randomBytes(32).toString('base64')}});
     assert.ok(response.result, JSON.stringify(response.error));
   };
   const observed_at = new Date().toISOString();
   const submit = async (id = randomUUID()) => {
     const payload = {id, source_app: 'Fixture Schedule', title: 'Fixture departure', body: 'Test only',
-      observed_at, source_verification: 'synthetic-test-marker', sharing_id: epoch};
+      observed_at, source_verification: 'synthetic-test-marker', sharing_id: f.epoch};
     assert.equal((await f.http('/api/notifications', 'notification', payload)).status, 200);
     const receipt = f.events.find(e => e.data.notification_id === id)?.data.recipient_receipt;
     assert.ok(receipt);
@@ -447,7 +456,7 @@ test('renewal preserves pending notifications only for the same verified recipie
   assert.deepEqual(await pending(original), [original.notification_id]);
 
   const probe = await submit();
-  assert.equal(probe.recipient_receipt, original.recipient_receipt);
+  assert.notEqual(probe.recipient_receipt, original.recipient_receipt);
   assert.deepEqual(await pending(probe), [probe.notification_id]);
   await f.result('set_notification_disposition', {...probe, disposition: 'silent'});
   await renew();
@@ -458,25 +467,24 @@ test('renewal preserves pending notifications only for the same verified recipie
   assert.deepEqual(await f.history(), []);
 
   f.advance(1001);
-  const other = await f.rpc('events/subscribe', {name: 'notification.created', arguments: scope,
-    delivery: {mode: 'webhook', url: 'https://callback.example.test/replacement', secret: 'whsec_' + randomBytes(32).toString('base64')}});
-  assert.equal(other.error.data.reason, 'subscription_conflict');
+  await f.subscribe('utterance.created', 'replacement');
   assert.deepEqual(await pending(original), []);
-  await renew();
-  assert.deepEqual(await pending(original), [original.notification_id]);
-  f.advance(1001);
-  await f.rpc('events/unsubscribe', {name: 'notification.created', arguments: scope,
-    delivery: {mode: 'webhook', url: 'https://callback.example.test/notification.created'}});
-  await f.subscribe('notification.created', 'replacement');
+  assert.equal((await f.result('get_status')).notificationReception, 'recipient_mismatch');
+  const attempt = await f.http('/api/notifications', 'notification', {id: randomUUID(), source_app: 'Fixture Schedule',
+    title: 'Private reminder', body: 'Private test', observed_at, source_verification: 'accessibility', sharing_id: f.epoch});
+  assert.equal(attempt.status, 400);
+  assert.equal(f.events.length, 2, 'a changed recipient cannot receive a signal before a fresh choice');
+  f.share(true, true);
   const replacement = await submit();
   assert.notEqual(replacement.recipient_receipt, original.recipient_receipt);
   assert.deepEqual(await pending(original), []);
   assert.deepEqual(await pending({...original, recipient_receipt: replacement.recipient_receipt}), []);
-  assert.deepEqual(await pending({recipient_receipt: replacement.recipient_receipt}), [replacement.notification_id]);
+  assert.deepEqual(await pending({recipient_receipt: replacement.recipient_receipt}), []);
+  assert.deepEqual(await pending(replacement), [replacement.notification_id]);
   assert.deepEqual(f.events.map(e => e.data.notification_id), [original.notification_id, probe.notification_id, replacement.notification_id]);
 });
 
-test('a verified callback can resume its unanswered question and deferred notification after its leases lapse', async t => {
+test('a verified callback can resume its unanswered question and deferred notification after the conversation lease lapses', async t => {
   const f = await fixture(t);
   const question = await f.question(), notification = await f.notification();
   const deferred = {...notification, include_deferred: true};
@@ -486,7 +494,6 @@ test('a verified callback can resume its unanswered question and deferred notifi
   assert.deepEqual((await f.result('get_pending_notifications', deferred)).notifications, []);
 
   await f.subscribe('utterance.created');
-  await f.subscribe('notification.created');
   assert.deepEqual((await f.result('get_pending_utterances')).utterances.map((item: any) => item.utterance_id), [question.id]);
   assert.equal((await f.result('get_pending_notifications', deferred)).notifications[0].notification_id, notification.notification_id);
   const reply = await f.result('reply_to_g2', {utterance_id: question.id, text: 'The south entrance.'});
@@ -501,7 +508,6 @@ test('a different verified callback cannot resume a lapsed recipient, even if th
   for (const suffix of ['/replacement', '']) {
     f.advance(24 * 60 * 60 * 1000 + 1);
     await f.subscribe('utterance.created', 'utterance.created' + suffix);
-    await f.subscribe('notification.created', 'notification.created' + suffix);
     assert.deepEqual((await f.result('get_pending_utterances')).utterances, []);
     assert.deepEqual((await f.result('get_pending_notifications', notification)).notifications, []);
     assert.equal((await f.tool('reply_to_g2', {utterance_id: question.id, text: 'The south entrance.'})).error.data.reason, 'delivery_access_changed');
@@ -510,13 +516,10 @@ test('a different verified callback cannot resume a lapsed recipient, even if th
 
 test('lease replacement and stopped sharing invalidate unclaimed grants without writing to either G2 history', async t => {
   const f = await fixture(t);
-  const epoch = randomUUID(), controlId = randomUUID();
-  const control = (enabled: boolean) => writeFileSync(join(f.directory, 'notification-sharing.json'),
-    JSON.stringify({version: 1, id: controlId, epoch, updatedAt: Date.now(), enabled}));
   const q = await f.question(), source = await f.notification();
   const reply = await f.result('reply_to_g2', {utterance_id: q.id, text: 'A fictional answer.'});
   const announcement = await f.result('announce_notification_to_g2', {...source, text: 'A fictional announcement.'});
-  control(false);
+  f.share(false);
   assert.equal((await f.tool('claim_owner_chat_delivery', {receipt: announcement.receipt})).error.data.reason, 'delivery_access_changed');
   assert.deepEqual((await f.result('get_pending_notifications', source)).notifications, []);
   await f.rpc('events/unsubscribe', {name: 'utterance.created', arguments: scope, delivery: {mode: 'webhook', url: 'https://callback.example.test/utterance.created'}});
@@ -565,19 +568,21 @@ test('an unreadable handoff ledger preserves existing data and denies new delive
 
 test('pre-update saved notification history stays intact and a new ticket cannot reveal unbound entries as a batch', async t => {
   const f = await fixture(t);
-  const first = await f.notification();
+  const first = await f.notification(false);
   const file = join(f.directory, 'notifications.json');
   const saved = JSON.parse(readFileSync(file, 'utf8'));
+  delete saved.signals;
+  delete saved.connection;
   delete saved.notifications[0].audience;
   saved.notifications[0].body = 'Pre-update fixture content';
   const bytes = JSON.stringify(saved);
   writeFileSync(file, bytes);
-  const migrated = new NotificationInbox(file, new WebhookSender(async () => {throw Error('Unexpected webhook');}),
-    ['callback.example.test'], Date.now, f.routing);
+  const migrated = new NotificationInbox(file, f.bridge);
   t.after(() => migrated.close());
   assert.deepEqual(migrated.pending({recipient_receipt: first.recipient_receipt}).notifications, []);
   assert.deepEqual(migrated.pending({...first, recipient_receipt: randomUUID()}).notifications, []);
-  assert.equal(migrated.pending({notification_id: first.notification_id}).notifications[0].body, saved.notifications[0].body);
+  assert.deepEqual(migrated.pending({notification_id: first.notification_id}).notifications, []);
+  assert.deepEqual(migrated.pending(first).notifications, []);
   const after = JSON.parse(readFileSync(file, 'utf8')).notifications[0];
   assert.equal(after.body, saved.notifications[0].body);
   assert.equal(after.status, saved.notifications[0].status);

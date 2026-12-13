@@ -1,17 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID, randomBytes } from 'node:crypto';
+import { createHash, randomUUID, randomBytes } from 'node:crypto';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { request } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { Bridge } from '../server/bridge.ts';
 import { bridgeServer } from '../server/http.ts';
-import { NotificationInbox } from '../server/notifications.ts';
+import { routedRelay } from './tool-response-fixture.ts';
 import { deviceServer } from '../server/device.ts';
-import { WebhookSender } from '../server/webhook.ts';
 
 // Native HTTP permits an explicit Host header like Tailscale Serve forwards.
 async function fetch(url: string, options: { headers?: Record<string, string>; signal?: AbortSignal } = {}): Promise<Response> {
@@ -30,13 +28,9 @@ async function fetch(url: string, options: { headers?: Record<string, string>; s
 test('waiting device receives voice replies, notifications and proactive messages immediately; disconnects release capacity', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'g2-updates-'));
   writeFileSync(join(dir, 'index.html'), 'test');
-  const sender = new WebhookSender(async (_url, body) => {
-    const value = JSON.parse(body);
-    return { status: 200, body: JSON.stringify(value.type === 'verification' ? { challenge: value.challenge } : {}) };
-  });
-  const bridge = new Bridge(join(dir, 'voice.json'), sender, ['callback.example']);
-  const inbox = new NotificationInbox(join(dir, 'notifications.json'), sender, ['callback.example']);
   const tokens = { mcp: randomBytes(32).toString('hex'), device: randomBytes(32).toString('hex'), notification: randomBytes(32).toString('hex') };
+  const owner = createHash('sha256').update(tokens.device).digest('hex');
+  const {bridge, inbox, subscription, epoch, readNotification} = routedRelay(t, dir, owner);
   const inner = bridgeServer(bridge, tokens, inbox);
   inner.listen(0, '127.0.0.1'); await once(inner, 'listening');
   const address = inner.address(); assert(address && typeof address !== 'string');
@@ -63,8 +57,7 @@ test('waiting device receives voice replies, notifications and proactive message
   assert.equal(state.status.subscribed, false);
   assert.equal(state.status.deviceName, '別のMac');
   assert.equal(state.status.clientVersion, named.clientVersion);
-  const delivery = { mode: 'webhook', url: 'https://callback.example/events', secret: 'whsec_' + randomBytes(32).toString('base64') };
-  await bridge.subscribe({ name: 'utterance.created', arguments: { session_id: 'personal-g2' }, delivery });
+  await bridge.subscribe({ ...subscription, name: 'utterance.created' });
   const id = randomUUID(); await bridge.submit({ id, text: 'fixture voice' });
   state = await (await get()).json();
   let settled = false;
@@ -83,13 +76,13 @@ test('waiting device receives voice replies, notifications and proactive message
   await bridge.sendMessage({ message_id: randomUUID(), text: 'fixture follow-up' });
   state = await duplicateWait;
   assert.equal(state.messages.at(-1).kind, 'proactive');
-  await inbox.subscribe({ name: 'notification.created', arguments: { session_id: 'personal-g2' }, delivery });
   const notificationId = randomUUID();
-  await inbox.submit({ id: notificationId, title: 'fixture title', body: 'fixture body', source_app: 'Test', observed_at: new Date().toISOString(), source_verification: 'synthetic-test-marker' });
+  await inbox.submit({ id: notificationId, sharing_id: epoch, title: 'fixture title', body: 'fixture body', source_app: 'Test', observed_at: new Date().toISOString(), source_verification: 'synthetic-test-marker' });
+  const receipt = readNotification(notificationId);
   state = await (await get()).json();
   assert.equal(state.messages.length, 2);
   const announcementWait = get(state.revision).then(r => r.json());
-  await inbox.announce({ notification_id: notificationId, text: 'fixture announcement' });
+  await inbox.announce({ ...receipt, text: 'fixture announcement' });
   state = await announcementWait;
   assert.equal(state.messages.at(-1).kind, 'notification');
   // Aborted outer requests must cancel their inner wait, otherwise the cap is

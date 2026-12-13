@@ -4,15 +4,18 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { z } from 'zod';
 import { Bridge } from '../server/bridge.ts';
-import { NotificationInbox } from '../server/notifications.ts';
+import { NotificationInbox, notificationDecision } from '../server/notifications.ts';
+import { conversationGuidance } from '../server/context-guidance.ts';
 import { rpc } from '../server/http.ts';
 import { toolFixture } from './tool-response-fixture.ts';
 
-function rejection(response: any, reason: string, excluded: string[] = []) {
+function rejection(response: any, reason: string, excluded: string[] = [], name?: string) {
   assert.equal(response.jsonrpc, '2.0');
   assert.equal(response.id, 7);
   assert.equal(response.error?.code, reason === 'internal_error' ? -32603 : -32602);
-  assert.deepEqual(response.error.data, { reason });
+  const expected = name === 'get_pending_notifications'
+    ? {reason, conversation_guidance: {...conversationGuidance, response: notificationDecision}} : {reason};
+  assert.deepEqual(response.error.data, expected);
   assert.equal(response.result, undefined);
   assert.equal(typeof response.error.message, 'string');
   for (const value of excluded) assert(!JSON.stringify(response).includes(value), 'Response must not expose supplied values');
@@ -36,11 +39,11 @@ test('reply and proactive reasons preserve success payloads and identical retrie
   assert.deepEqual(sent.result.structuredContent, { message_id: message.message_id, stored_for_g2: true, physical_display_confirmed: false });
   assert.deepEqual(await f.call('send_message_to_g2', message), sent);
   rejection(await f.call('send_message_to_g2', { ...message, text: 'PRIVATE conflicting message' }), 'message_id_conflict', [message.message_id, 'PRIVATE']);
-  assert.equal(f.bridge.outboundHistory().length, 1);
-  assert.equal(f.bridge.outboundHistory()[0].reply, message.text);
-  const reload = new Bridge(f.bridgePath, f.sender, f.hosts); t.after(() => reload.close());
+  assert.equal(f.bridge.outboundHistory(f.owner).length, 1);
+  assert.equal(f.bridge.outboundHistory(f.owner)[0].reply, message.text);
+  const reload = new Bridge(f.bridgePath, f.sender, f.hosts, undefined, {routing:f.routing}); t.after(() => reload.close());
   assert.equal(reload.history()[0].reply, text);
-  assert.equal(reload.outboundHistory()[0].reply, message.text);
+  assert.equal(reload.outboundHistory(f.owner)[0].reply, message.text);
 });
 
 test('notification reasons preserve decisions, announcements and identical retries', async t => {
@@ -52,28 +55,29 @@ test('notification reasons preserve decisions, announcements and identical retri
   ] as const) rejection(await f.call(name, args), 'notification_unknown', [unknown, 'PRIVATE']);
 
   const silent = await f.notification();
-  const decision = { notification_id: silent, disposition: 'silent' };
+  const decision = { ...silent, disposition: 'silent' };
   const decided = await f.call('set_notification_disposition', decision);
-  assert.deepEqual(decided.result.structuredContent, { ...decision, stored_for_g2: false, wakeup_scheduled: false });
+  assert.deepEqual(decided.result.structuredContent, { notification_id: silent.notification_id, disposition: decision.disposition, stored_for_g2: false, wakeup_scheduled: false });
   assert.deepEqual(await f.call('set_notification_disposition', decision), decided);
-  rejection(await f.call('announce_notification_to_g2', { notification_id: silent, text: 'PRIVATE silent bypass' }), 'notification_silent', [silent, 'PRIVATE']);
-  assert.equal(f.inbox.history().length, 0);
+  rejection(await f.call('announce_notification_to_g2', { ...silent, text: 'PRIVATE silent bypass' }), 'notification_silent', [silent.notification_id, silent.recipient_receipt, 'PRIVATE']);
+  assert.equal(f.inbox.history(f.owner).length, 0);
 
-  const id = await f.notification();
-  await f.call('set_notification_disposition', { notification_id: id, disposition: 'later' });
-  const args = { notification_id: id, text: 'PRIVATE accepted announcement' };
+  const notice = await f.notification();
+  const id = notice.notification_id;
+  await f.call('set_notification_disposition', { ...notice, disposition: 'later' });
+  const args = { ...notice, text: 'PRIVATE accepted announcement' };
   const announced = await f.call('announce_notification_to_g2', args);
   assert.deepEqual(announced.result.structuredContent, { notification_id: id, stored_for_g2: true });
   assert.deepEqual(JSON.parse(announced.result.content[0].text), announced.result.structuredContent);
   assert.deepEqual(await f.call('announce_notification_to_g2', args), announced);
   rejection(await f.call('announce_notification_to_g2', { ...args, text: 'PRIVATE conflicting announcement' }), 'announcement_conflict', [id, 'PRIVATE']);
-  for (const disposition of ['silent', 'later']) rejection(await f.call('set_notification_disposition', { notification_id: id, disposition }), 'notification_already_announced', [id]);
-  assert.equal(f.inbox.history().length, 1);
-  assert.equal(f.inbox.history()[0].reply, args.text);
+  for (const disposition of ['silent', 'later']) rejection(await f.call('set_notification_disposition', { ...notice, disposition }), 'notification_already_announced', [id]);
+  assert.equal(f.inbox.history(f.owner).length, 1);
+  assert.equal(f.inbox.history(f.owner)[0].reply, args.text);
   assert.equal(f.inbox.deliveryStatus({ ids: [id] }).notifications[0].disposition, undefined);
-  const reload = new NotificationInbox(f.notificationPath, f.sender, f.hosts);
-  assert.equal(reload.history()[0].reply, args.text);
-  assert.equal(reload.deliveryStatus({ ids: [silent] }).notifications[0].disposition, 'silent');
+  const reload = new NotificationInbox(f.notificationPath, f.bridge); t.after(() => reload.close());
+  assert.equal(reload.history(f.owner)[0].reply, args.text);
+  assert.equal(reload.deliveryStatus({ ids: [silent.notification_id] }).notifications[0].disposition, 'silent');
 });
 
 test('only caller argument validation becomes invalid_arguments, including absent arguments', async t => {
@@ -94,8 +98,8 @@ test('only caller argument validation becomes invalid_arguments, including absen
     rejection(missing, 'invalid_arguments', [id]);
   }
   assert.equal(f.bridge.history()[0].reply, undefined);
-  assert.equal(f.bridge.outboundHistory().length, 0);
-  assert.equal(f.inbox.history().length, 0);
+  assert.equal(f.bridge.outboundHistory(f.owner).length, 0);
+  assert.equal(f.inbox.history(f.owner).length, 0);
 });
 
 test('unknown, disabled and malformed tools expose routing or argument reasons', async t => {
@@ -106,13 +110,14 @@ test('unknown, disabled and malformed tools expose routing or argument reasons',
     ['announce_notification_to_g2', {}, undefined], ['set_notification_disposition', {}, undefined],
   ] as const) {
     const result = await rpc(f.bridge, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, inbox) as any;
-    rejection(result, name === 'unknown_tool' ? 'unknown_tool' : !inbox ? 'tool_unavailable' : 'invalid_arguments');
+    rejection(result, name === 'unknown_tool' ? 'unknown_tool' : !inbox ? 'tool_unavailable' : 'invalid_arguments', [], name);
   }
 });
 
 test('execution errors, including Zod and lookalike reasons, use a fixed internal_error', async t => {
   const f = await toolFixture(t);
-  const id = await f.notification();
+  const notice = await f.notification();
+  const id = notice.notification_id;
   const privateValue = 'PRIVATE exception /private/path token';
   const validation = z.literal('expected').safeParse(privateValue);
   assert(!validation.success);
@@ -120,8 +125,8 @@ test('execution errors, including Zod and lookalike reasons, use a fixed interna
     for (const [owner, method, name, args] of [
       [f.bridge, 'reply', 'reply_to_g2', { utterance_id: f.utterance, text: 'fixture' }],
       [f.bridge, 'sendMessage', 'send_message_to_g2', { message_id: randomUUID(), text: 'fixture' }],
-      [f.inbox, 'announce', 'announce_notification_to_g2', { notification_id: id, text: 'fixture' }],
-      [f.inbox, 'decide', 'set_notification_disposition', { notification_id: id, disposition: 'silent' }],
+      [f.inbox, 'announce', 'announce_notification_to_g2', { ...notice, text: 'fixture' }],
+      [f.inbox, 'decide', 'set_notification_disposition', { ...notice, disposition: 'silent' }],
     ] as const) {
       const mock = t.mock.method(owner as any, method, async () => { throw error; });
       rejection(await f.call(name, args), 'internal_error', [privateValue, id, f.utterance]);
@@ -134,16 +139,17 @@ for (const failure of ['write', 'rename'] as const) {
   for (const name of ['reply_to_g2', 'send_message_to_g2', 'announce_notification_to_g2', 'set_notification_disposition'] as const) {
     test(`${name} ${failure} failure does not publish unsaved state and identical retry persists`, async t => {
       const f = await toolFixture(t);
-      const id = await f.notification();
+      const notice = await f.notification();
+      const id = notice.notification_id;
       const message = randomUUID();
       const args = name === 'reply_to_g2' ? { utterance_id: f.utterance, text: 'fixture reply' }
         : name === 'send_message_to_g2' ? { message_id: message, text: 'fixture proactive' }
-        : name === 'announce_notification_to_g2' ? { notification_id: id, text: 'fixture announcement' }
-        : { notification_id: id, disposition: 'silent' };
+        : name === 'announce_notification_to_g2' ? { ...notice, text: 'fixture announcement' }
+        : { ...notice, disposition: 'silent' };
       const notification = name.includes('notification');
       const path = notification ? f.notificationPath : f.bridgePath;
       const before = readFileSync(path, 'utf8');
-      const beforeHistory = notification ? f.inbox.history() : [f.bridge.history(), f.bridge.outboundHistory()];
+      const beforeHistory = notification ? f.inbox.history(f.owner) : [f.bridge.history(), f.bridge.outboundHistory(f.owner)];
       let changed = 0;
       const unsubscribe = (notification ? f.inbox : f.bridge).changes.subscribe(() => changed++);
       if (failure === 'write') mkdirSync(`${path}.tmp`);
@@ -151,7 +157,7 @@ for (const failure of ['write', 'rename'] as const) {
       try {
         rejection(await f.call(name, args), 'internal_error', [path, id, message, 'fixture']);
         assert.equal(changed, 0);
-        assert.deepEqual(notification ? f.inbox.history() : [f.bridge.history(), f.bridge.outboundHistory()], beforeHistory);
+        assert.deepEqual(notification ? f.inbox.history(f.owner) : [f.bridge.history(), f.bridge.outboundHistory(f.owner)], beforeHistory);
         assert.equal(f.inbox.deliveryStatus({ ids: [id] }).notifications[0].disposition, undefined);
       } finally {
         if (failure === 'write') rmSync(`${path}.tmp`, { recursive: true });
@@ -162,8 +168,8 @@ for (const failure of ['write', 'rename'] as const) {
       assert(retried.result);
       assert.deepEqual(await f.call(name, args), retried);
       assert.notEqual(readFileSync(path, 'utf8'), before);
-      const bridge = new Bridge(f.bridgePath, f.sender, f.hosts); t.after(() => bridge.close());
-      const inbox = new NotificationInbox(f.notificationPath, f.sender, f.hosts);
+      const bridge = new Bridge(f.bridgePath, f.sender, f.hosts, undefined, {routing:f.routing}); t.after(() => bridge.close());
+      const inbox = new NotificationInbox(f.notificationPath, bridge); t.after(() => inbox.close());
       const afterRestart = await rpc(bridge, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, inbox);
       assert.deepEqual(afterRestart, retried);
       unsubscribe();
@@ -180,7 +186,7 @@ test('location bridge conflicts stay inside the location error contract', async 
   await f.bridge.sendMessage({ message_id: id, text: 'PRIVATE existing message' });
   const response = await f.call('respond_to_location', { context_id: id, disposition: 'announce', text: 'PRIVATE conflicting location' });
   rejection(response, 'conflicting_decision', [id, 'PRIVATE', 'message_id_conflict']);
-  assert.equal(f.bridge.outboundHistory()[0].reply, 'PRIVATE existing message');
+  assert.equal(f.bridge.outboundHistory(f.owner)[0].reply, 'PRIVATE existing message');
 });
 
 test('callback challenge rejection keeps its existing reason and code', async t => {

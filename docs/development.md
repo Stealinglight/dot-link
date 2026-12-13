@@ -343,7 +343,46 @@ OS registration, body match and selection at detection remain required.
 Text-only diagnostics from older builds cannot authorize migration: rerun the
 notification test in the current installed app. A migration probe uses its direct
 receipt path even if notification sharing was already enabled, and is excluded
-from the general delivery ledger to prevent duplicate forwarding.
+from the general delivery ledger to prevent duplicate forwarding. The Mac checks
+the synthetic text locally. Its body-free local probe requires a matching ID and
+a `local_probe` result from the authenticated relay. It never wakes Dot. A shared
+test outside migration goes through the ordinary per-item checks.
+
+## Mac notification reception
+
+With conversation delivery, the Mac keeps the current sharing state separate
+from the latest decision. A reserved chat handoff still needs a claim. Even a
+claim does not prove the chat displayed a message. On startup the same saved
+sharing choice starts a new interval. A previous decision cannot confirm the
+next item. Test a clean first enable and a restart through the native controls
+as well as the relay. The MCP discovery instructions describe the call order
+for supported receivers. They cannot replace a host's stored task instructions.
+
+Check the original speech procedure separately for regressions. It must still
+read and answer real questions. Do not require it to read notifications or
+insert a fake question to make it run.
+
+For the notification test, start with a verified conversation, sharing on,
+zero dedicated notification registration history and no pending speech.
+Keep the same Dot, pairing, health data and other settings. Do not create,
+restore or extend a notification registration. Never insert recipient evidence.
+
+Send one synthetic item while the owner is silent. Verify that the signed
+signal wakes that Dot, the decision-factor reader returns just that item
+with its decision guidance and the same Dot records a decision. Do not read on
+its behalf or add a test-specific branch. Record the signal, single-item read,
+decision and actual delivery separately.
+
+For Mac acceptance, repeat with routine and time-sensitive items across a
+normal signed update and a restart without changing any tasks or settings.
+Check that the useful announcement appears once and the quiet item stays
+silent. A new notification must leave all ten question slots available.
+Stop sharing and confirm that no pending item can be read or delivered and
+ordinary conversation still works. Reject a different recipient.
+
+Record a blocked signal separately from an accepted signal with no read.
+Neither passes, even if the Mac shows the right warning. A hosted QA result
+covers the tested route. It does not establish a normal signed app update.
 
 ### Review input bounds
 

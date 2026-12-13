@@ -242,11 +242,16 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         render(); showWindow(); inspect()
     }
     @objc func menuPair() { switchBotSettings = nil; showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = false; showingPairing = true; render(); showWindow(); inspect() }
-    @objc func menuNotifications() { switchBotSettings = nil; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = true; render(); showWindow() }
+    @objc func menuNotifications() {
+        switchBotSettings = nil; showingDetails = false; showingPairing = false
+        showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = true
+        render(); showWindow()
+    }
     @objc func menuNotificationPause() { notifications?.togglePause() }
     func connectNotifications() {
         guard notifications == nil, let directory = state["directory"] as? String, state["installed"] as? Bool == true else { return }
-        let n = NotificationController(project: URL(fileURLWithPath: directory), legacyRunning: state["legacyNotificationRegistered"] as? Bool == true, relaySuspended: yes("lifecycleStopped") || !yes("bridge"))
+        let n = NotificationController(project: URL(fileURLWithPath: directory), legacyRunning: state["legacyNotificationRegistered"] as? Bool == true,
+            relaySuspended: yes("lifecycleStopped") || !yes("bridge"), bridgeUnavailable: !yes("lifecycleStopped") && !yes("bridge"))
         notifications = n
         n.localize = { [weak self] key, parameters in self?.tr(key, parameters) ?? Localization.shared.text(key, language: "en", parameters) }
         n.changed = { [weak self] in self?.updateMenu() }
@@ -285,6 +290,10 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item(tr("mac.mac_notifications"), #selector(menuNotifications), enabled: notifications != nil)
         if let n = notifications {
             let detail = NSMenuItem(title: n.notificationSummary, action: nil, keyEquivalent: ""); detail.isEnabled = false; menu.addItem(detail)
+            if let latest = n.latestSummary {
+                let result = NSMenuItem(title: latest, action: nil, keyEquivalent: "")
+                result.indentationLevel = 1; result.isEnabled = false; menu.addItem(result)
+            }
         }
         menu.addItem(.separator())
         item(tr("mac.pause"), #selector(menuPause), enabled: yes("bridge") || yes("device") || yes("tunnel"))
@@ -532,7 +541,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             button(tr("mac.uninstall_dot_link")) { [weak self] in self?.perform("uninstall-plan") }
             return
         }
-        if showingNotifications && !busy {
+        if showingNotifications && (!busy || currentAction == "inspect") {
             button(tr("mac.back_to_connection")) { [weak self] in self?.showingNotifications = false; self?.render() }
             if !message.isEmpty { add(message) }
             if let n = notifications { let view = n.makeView(); stack.addArrangedSubview(view); view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -64).isActive = true }
@@ -711,20 +720,28 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func changeLanguage(_ sender: NSPopUpButton) { speechEndpointDraft = speechEndpointField?.stringValue ?? speechEndpointDraft; language = Localization.shared.languages[sender.indexOfSelectedItem]; UserDefaults.standard.set(language, forKey: "setupLanguage"); appUpdater?.refreshLanguage(); notifications?.refreshLanguage(); updateAppMenu(); render() }
     func inspect() { perform("inspect") }
+    var shouldRecheckConnection: Bool {
+        if step == "reconnecting" || (step == "subscribe" && yes("previouslySubscribed")) { return true }
+        // A startup network outage can also hide a working local relay.
+        // Inspect only an existing installation, never activate or repair it.
+        return step == "network" && yes("servicesConfigured") && notifications?.bridgeUnavailable == true
+    }
     private func refreshReturningConnection() {
-        guard step == "reconnecting" || (step == "subscribe" && yes("previouslySubscribed")) else {
+        guard shouldRecheckConnection else {
             connectionCheckDelay = 2
             connectionCheckAt = .distantPast
             triedStartupTunnelRecovery = false
             return
         }
+        // The notification panel can stay open across relay startup. Its own
+        // poll cannot clear a suspension imposed by the app's earlier inspect.
         guard !busy, !quitting, quitFailure == nil, !showingDetails, !showingHealthcare, switchBotSettings == nil,
-              !showingSpeech, !showingSpeechOutput, !showingPairing, !showingNotifications,
+              !showingSpeech, !showingSpeechOutput, !showingPairing,
               !yes("lifecycleStopped"), appUpdater?.blocksActions != true,
               Date() >= connectionCheckAt else { return }
         connectionCheckAt = Date().addingTimeInterval(connectionCheckDelay)
         connectionCheckDelay = min(60, connectionCheckDelay * 2)
-        if step == "reconnecting" && yes("bridge") && yes("tunnelCatalogFailed") && !triedStartupTunnelRecovery {
+        if !showingNotifications && step == "reconnecting" && yes("bridge") && yes("tunnelCatalogFailed") && !triedStartupTunnelRecovery {
             triedStartupTunnelRecovery = true
             perform("recover-startup-tunnel")
         } else {
@@ -971,8 +988,8 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if currentAction == "inspect" { messageRecord = nil } // The timestamp and cards show the refreshed result.
             connectNotifications()
             let retainFailedStopSuspension = quitFailure != nil && notifications?.relaySuspended == true
-            notifications?.setRelaySuspended(retainFailedStopSuspension || yes("lifecycleStopped") || !yes("bridge"))
-            notifications?.healthChecked = true
+            let suspended = retainFailedStopSuspension || yes("lifecycleStopped")
+            notifications?.setRelaySuspended(suspended || !yes("bridge"), bridgeUnavailable: !suspended && !yes("bridge"))
             notifications?.healthReady = yes("bridge") && yes("subscribed")
             notifications?.updateState()
             if migratingNotifications { migratingNotifications = false; notifications?.migrationFinished(); messageRecord = LocalizedMessage("mac.notifications_moved_the_old_app_will_no_longer_start_at_login") }

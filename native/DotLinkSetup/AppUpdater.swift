@@ -166,12 +166,12 @@ final class AppUpdater: NSObject, SPUUpdaterDelegate, SPUUserDriver {
         let toggle = NSButton(checkboxWithTitle: tr("mac.automatic_updates"), target: self, action: #selector(toggleAutomatic(_:))); toggle.state = automatic ? .on : .off; toggle.isEnabled = automaticUpdatesEnabled; toggle.toolTip = automaticUpdatesEnabled ? nil : tr("mac.automatic_updates_are_temporarily_unavailable_you_can_update_manually"); box.addArrangedSubview(toggle)
         let check = ActionButton(tr("mac.check_for_updates")) { [weak self] in self?.check() }
         checkButton = check; refreshCheckButton(); box.addArrangedSubview(check)
-        let detail = NSTextField(wrappingLabelWithString: message.isEmpty ? tr("mac.automatic_updates_install_while_even_is_not_in_use") : message); detail.font = .systemFont(ofSize: 12); detail.textColor = .secondaryLabelColor; box.addArrangedSubview(detail); statusLabel = detail
-        let guidance = NSTextField(wrappingLabelWithString: tr("mac.automatic_updates_are_temporarily_disabled_to_update_click_check_for_upd"))
-        guidance.font = .systemFont(ofSize: 12); guidance.textColor = .secondaryLabelColor
-        guidance.isSelectable = true; guidance.maximumNumberOfLines = 0
-        guidance.setContentCompressionResistancePriority(.required, for: .vertical)
+        let detail = NSTextField(wrappingLabelWithString: message.isEmpty && automaticUpdatesEnabled ? tr("mac.automatic_updates_install_while_even_is_not_in_use") : message); detail.font = .systemFont(ofSize: 12); detail.textColor = .secondaryLabelColor; box.addArrangedSubview(detail); statusLabel = detail
         if !automaticUpdatesEnabled {
+            let guidance = NSTextField(wrappingLabelWithString: tr("mac.manual_update_help", ["button": tr("mac.check_for_updates")]))
+            guidance.font = .systemFont(ofSize: 12); guidance.textColor = .secondaryLabelColor
+            guidance.isSelectable = true; guidance.maximumNumberOfLines = 0
+            guidance.setContentCompressionResistancePriority(.required, for: .vertical)
             box.addArrangedSubview(guidance)
             guidance.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true
         }

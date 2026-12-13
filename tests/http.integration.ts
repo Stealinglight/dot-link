@@ -8,7 +8,7 @@ import { once } from 'node:events';
 import { Bridge } from '../server/bridge.ts';
 import { bridgeServer } from '../server/http.ts';
 import { WebhookSender } from '../server/webhook.ts';
-import { NotificationInbox } from '../server/notifications.ts';
+import { routedRelay } from './tool-response-fixture.ts';
 
 test('real HTTP listener separates device and MCP credentials and rejects browser-origin requests', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'g2-http-test-'));
@@ -67,12 +67,7 @@ test('real HTTP listener separates device and MCP credentials and rejects browse
 
 test('notification ingestion requires its own key and only Dot announcements enter the G2 timeline', async t => {
   const directory = mkdtempSync(join(tmpdir(), 'g2-notify-http-'));
-  const sender = new WebhookSender(async (_url, body) => {
-    const value = JSON.parse(body);
-    return { status: 200, body: JSON.stringify(value.type === 'verification' ? { challenge: value.challenge } : {}) };
-  });
-  const bridge = new Bridge(join(directory, 'voice.json'), sender, ['callback.example.test']);
-  const inbox = new NotificationInbox(join(directory, 'notifications.json'), sender, ['callback.example.test']);
+  const {bridge, inbox, subscription, owner, epoch, readNotification} = routedRelay(t, directory);
   const tokens = { mcp: randomBytes(32).toString('hex'), device: randomBytes(32).toString('hex'), notification: randomBytes(32).toString('hex') };
   const server = bridgeServer(bridge, tokens, inbox);
   server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -80,22 +75,39 @@ test('notification ingestion requires its own key and only Dot announcements ent
   const address = server.address(); assert(address && typeof address !== 'string');
   const base = `http://127.0.0.1:${address.port}`;
   const post = (path: string, key: string, body: unknown) => fetch(base + path, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const n = { id: randomUUID(), source_app: 'Test', title: 'Synthetic', body: 'Body', observed_at: new Date().toISOString(), source_verification: 'synthetic-test-marker' };
+  const n = { id: randomUUID(), sharing_id: epoch, source_app: 'Test', title: 'Synthetic', body: 'Body', observed_at: new Date().toISOString(), source_verification: 'synthetic-test-marker' };
   for (const key of [tokens.mcp, tokens.device, 'incorrect']) assert.equal((await post('/api/notifications', key, n)).status, 401);
   assert.equal((await post('/mcp', tokens.notification, {})).status, 401);
   assert.equal((await post('/api/utterances', tokens.notification, { id: randomUUID(), text: 'not allowed' })).status, 401);
-  assert.equal((await post('/api/notifications', tokens.notification, n)).status, 400); // No subscriber yet.
-  await inbox.subscribe({ name: 'notification.created', arguments: { session_id: 'personal-g2' }, delivery: { mode: 'webhook', url: 'https://callback.example.test/events', secret: 'whsec_' + randomBytes(32).toString('base64') } });
+  assert.equal((await post('/api/notifications', tokens.notification, n)).status, 400); // No verified conversation yet.
+  const probe = {local_probe:true, id:randomUUID(), source_app:'Dot Notification Lab', title:'DOT-LAB-0ABCDE45',
+    source_verification:'synthetic-test-marker', observed_at:new Date().toISOString()};
+  for (const key of [tokens.mcp, tokens.device, 'incorrect']) {
+    assert.equal((await post('/api/notifications', key, probe)).status, 401);
+  }
+  const receipt = await post('/api/notifications', tokens.notification, probe);
+  assert.equal(receipt.status, 200);
+  assert.deepEqual(await receipt.json(), {notification_id:probe.id, status:'local_probe'});
+  for (const invalid of [{id:'bad'}, {local_probe:false}, {local_probe:'true'}, {source_verification:'accessibility'},
+    {body:'Private text'}, {sharing_id:randomUUID()}, {title:'DOT-LAB-0AbCDE45'}, {source_app:'Mail'},
+    {observed_at:new Date(Date.now()-120_000).toISOString()}, {observed_at:new Date(Date.now()+60_000).toISOString()}]) {
+    assert.equal((await post('/api/notifications', tokens.notification, {...probe,...invalid})).status, 400);
+  }
+  assert.equal(inbox.status().notificationCount, 0);
+  assert.equal(inbox.status().notificationSubscribed, false);
+  await bridge.subscribe({ ...subscription, name: 'utterance.created' });
+  assert.equal(inbox.status().notificationReception, 'conversation');
   assert.equal((await post('/api/notifications', tokens.notification, n)).status, 200);
-  const history = () => fetch(base + '/api/messages', { headers: { Authorization: `Bearer ${tokens.device}` } }).then(r => r.json());
+  const target = readNotification(n.id);
+  const history = () => fetch(base + '/api/messages', { headers: { Authorization: `Bearer ${tokens.device}`, 'X-G2-Location-Owner': owner } }).then(r => r.json());
   assert.deepEqual(await history(), []);
-  const reply = await post('/mcp', tokens.mcp, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'announce_notification_to_g2', arguments: { notification_id: n.id, text: '通知です' } } });
+  const reply = await post('/mcp', tokens.mcp, { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'announce_notification_to_g2', arguments: { ...target, text: '通知です' } } });
   assert.equal((await reply.json()).result.structuredContent.stored_for_g2, true);
   assert.equal((await history())[0].kind, 'notification');
   for (const key of [tokens.mcp, tokens.device, 'incorrect']) assert.equal((await post('/api/notifications/status', key, { ids: [n.id] })).status, 401);
   const status = await post('/api/notifications/status', tokens.notification, { ids: [n.id] }).then(r => r.json());
   assert.equal(status.notifications[0].status, 'announced');
-  assert.ok(status.notifications[0].client_response_at);
+  assert.equal(status.notifications[0].client_response_at, undefined, 'history access alone cannot acknowledge display');
   assert.equal(JSON.stringify(status).includes('Synthetic'), false);
   assert.equal(JSON.stringify(status).includes('Body'), false);
   assert.equal((await post('/api/notifications/status', tokens.notification, { ids: [n.id], text: 'forbidden' })).status, 400);

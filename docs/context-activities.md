@@ -487,7 +487,8 @@ when it could change the interpretation, timing or options. Compare like
 periods with the person's own pattern. A single category may suffice. Check
 whether the person has a choice to make or a brief enquiry would itself help.
 Respect their account, preferences, current decision and requests for quiet.
-Check `get_recent_announcements` for repeats across updates. A new sync ID
+Check the conversation for previous suggestions, including owner-chat messages,
+and `get_recent_announcements` for messages stored for G2. A new sync ID
 alone gives no new reason to speak. Dot judges relevance across updates.
 The relay stores no fatigue score or standing preference about interruptions.
 
@@ -506,8 +507,11 @@ health-only decision. Choose `silent` when an interruption would add little.
 Otherwise combine related observations into one short message without raw
 health values. The health-only `respond_to_health` route remains compatible.
 Both routes recheck consent, owner authorization, revision and expiry and
-share a decision for the same Polar update. An independent activity uses its
-own occurrence ID. A new question can still use the same observations.
+share a decision for the same Polar update. A proactive decision combining
+Polar and other sources requires an `activity_id`, even for silence. For
+another trigger, use `respond_to_context` with that occurrence’s own ID,
+even if only Polar contributed. Omitting the ID on a health-only decision
+reserves the current Polar update. A new question can still use the same observations.
 Question answers include `utterance_id`. OFF/deletion/account change invalidates
 receipts. Identical retries are idempotent; silence cannot be changed to speech using
 the same receipt. The existing history-answer restriction still applies when recent

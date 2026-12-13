@@ -166,9 +166,10 @@ for (const [kind, change, expected] of [
 test('silence writes nothing and reserves a location activity while leaving a question independent', async t => {
   const f = await fixture(t), refs = f.receipts();
   const before = f.bridge.history();
-  const silent = await f.call('respond_to_context', {...refs, disposition: 'silent'});
+  const activity_id = 'location-occurrence';
+  const silent = await f.call('respond_to_context', {...refs, activity_id, disposition: 'silent'});
   assert.equal(silent.result.structuredContent.stored_for_g2, false); assert.deepEqual(f.bridge.history(), before);
-  const proactive = await f.call('respond_to_context', {...refs, disposition: 'announce', text: 'Past places'});
+  const proactive = await f.call('respond_to_context', {...refs, activity_id, disposition: 'announce', text: 'Past places'});
   assert.equal(proactive.error.data.reason, 'context_decision_conflict');
   const answer = await f.call('respond_to_context', {...refs, health_read_ids: [(f.health.read({categories: ['sleep']}) as any).read_id], disposition: 'announce', utterance_id: f.question, text: 'An answer'});
   assert.equal(answer.result.structuredContent.stored_for_g2, true);
@@ -387,7 +388,7 @@ test('unknown questions never turn combined answers into proactive sends; malfor
 
 test('one location decision survives changed receipt sets and still permits a new location', async t => {
   const f = await fixture(t), refs = f.receipts();
-  const p = {context_id: refs.context_id, health_read_ids: refs.health_read_ids, disposition: 'silent'};
+  const p = {activity_id: 'location-occurrence', context_id: refs.context_id, health_read_ids: refs.health_read_ids, disposition: 'silent'};
   const first = await f.call('respond_to_context', p);
   assert.equal(first.result.structuredContent.stored_for_g2, false);
   assert.deepEqual(await f.call('respond_to_context', p), first);
@@ -502,6 +503,31 @@ test('a silent Polar update cannot be reversed by a fresh read', async t => {
   const again = await f.call('respond_to_context', {activity_id, ...f.receipts(), disposition: 'announce', text: 'Unwanted repeat.'});
   assert.equal(again.error.data.reason, 'context_decision_conflict');
   assert.deepEqual(f.bridge.outboundHistory(), []);
+});
+
+test('adding other evidence cannot bypass a Polar decision by omitting the trigger', async t => {
+  const f = await fixture(t);
+  const activity_id = await f.polarUpdate();
+  const first = await f.call('respond_to_health', {read_id: f.receipts().health_read_ids[0], disposition: 'announce', text: 'One check-in.'});
+  assert.equal(first.result.structuredContent.stored_for_g2, true);
+  const {context_id, health_read_ids} = f.receipts();
+  const place = {latitude: 1, longitude: 2, label: 'Fixture', source: 'user_provided', reference: 'Fixture place'};
+  const weather = (await f.call('get_weather_context', {mode: 'specified', place})).result.structuredContent;
+  const announce = {disposition: 'announce', text: 'Second check-in.'};
+  for (const other of [{context_id}, {weather_read_ids: [weather.weather_read_id]}]) {
+    for (const choice of [announce, {disposition: 'silent'}]) {
+      const missing = await f.call('respond_to_context', {...other, health_read_ids, ...choice});
+      assert.equal(f.bridge.outboundHistory().length, 1);
+      assert.equal(missing.error.data.reason, 'activity_id_required');
+    }
+    const retry = await f.call('respond_to_context', {...other, health_read_ids, activity_id, ...announce});
+    assert.equal(retry.error.data.reason, 'context_decision_conflict');
+  }
+  assert.equal(f.bridge.outboundHistory().length, 1);
+  const separate = await f.call('respond_to_context', {context_id, health_read_ids, activity_id: 'independent-location',
+    disposition: 'announce', text: 'The station entrance is here.'});
+  assert.equal(separate.result.structuredContent.stored_for_g2, true);
+  assert.equal(f.bridge.outboundHistory().length, 2);
 });
 
 test('a superseded Polar event cannot use newer evidence or omit the health guard', async t => {

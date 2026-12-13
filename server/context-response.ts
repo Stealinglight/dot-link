@@ -61,6 +61,7 @@ export const contextResponseTool = {
 const invalid = () => new ToolRejection('invalid_arguments', 'Supply at least one used context receipt. Announce requires text; silent omits text and utterance_id. Current weather and mobility also require their context_id.');
 const unavailable = (source: string) => new ToolRejection(`${source}_unavailable`, `The ${source} response guard is unavailable. Refresh tools/list and reconsider with available context.`);
 const changed = () => new ToolRejection('context_access_changed', 'Used context changed. Re-read permitted evidence and reconsider.');
+const activityRequired = () => new ToolRejection('activity_id_required', 'Supply the original event or activity occurrence for this unprompted decision. Keep it across retries and fresh reads.');
 export const healthUpdatePrefix = 'health_';
 function isHealthUpdate(id?: string) {
   return id?.startsWith(healthUpdatePrefix) && z.uuid().safeParse(id.slice(healthUpdatePrefix.length)).success;
@@ -103,7 +104,7 @@ export class ContextResponder {
     if (isHealthUpdate(p.activity_id) && !p.health_read_ids)
       throw new ToolRejection('invalid_arguments', 'A Polar update requires its contributing health receipts. Never change the activity ID to bypass this guard.');
     if (!p.utterance_id && !p.context_id && !p.activity_id && p.disposition === 'announce' && (p.history_context_ids || p.archive_read_ids || p.factor_read_ids))
-      throw new ToolRejection('activity_id_required', 'Supply the original event or activity occurrence for this unprompted decision. Keep it across retries and fresh reads.');
+      throw activityRequired();
     // Always acquire location before health; individual routes acquire only their own lock.
     const commit = () => p.health_read_ids && sources.health
       ? sources.health.withResponseLock(() => this.commit(p, sources)) : this.commit(p, sources);
@@ -198,9 +199,10 @@ export class ContextResponder {
     if (p.activity_id && !owner) throw new ToolRejection('context_access_changed', 'The activity no longer has an authorized source owner.');
     const signature = createHash('sha256').update(JSON.stringify([p.disposition, p.text ?? null])).digest('hex');
     const healthSignature = JSON.stringify(['combined', receiptKey, signature]);
-    // A health-only proactive response can omit activity_id, just like
-    // respond_to_health. Do not consume a Polar update for another trigger.
-    const checkIn = !p.utterance_id && p.health_read_ids && (p.activity_id ? isHealthUpdate(p.activity_id) : owners.length === 1)
+    // All Polar reads contribute one owner check. A second source makes the
+    // trigger ambiguous, even with a location receipt or a silent decision.
+    if (!p.utterance_id && p.health_read_ids && !p.activity_id && owners.length > 1) throw activityRequired();
+    const checkIn = !p.utterance_id && p.health_read_ids && (!p.activity_id || isHealthUpdate(p.activity_id))
       ? sources.health!.checkInDecision(p.health_read_ids[0], healthSignature, p.disposition, p.activity_id) : undefined;
     if (checkIn) guards.push(checkIn.guard);
     const activityKey = checkIn?.messageId ?? (p.activity_id ? activityMessageId(owner!, p.activity_id) : undefined);

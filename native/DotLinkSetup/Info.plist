@@ -7,8 +7,8 @@
 <key>CFBundleExecutable</key><string>DotLink</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>DotLink</string>
-<key>CFBundleShortVersionString</key><string>0.6.7</string>
-<key>CFBundleVersion</key><string>154</string>
+<key>CFBundleShortVersionString</key><string>0.6.8</string>
+<key>CFBundleVersion</key><string>155</string>
 <key>DotLinkBeta</key><false/>
 <key>LSMinimumSystemVersion</key><string>13.5</string>
 <key>NSHighResolutionCapable</key><true/>

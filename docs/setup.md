@@ -227,7 +227,9 @@ When the Mac recognizes a previous notification registration but cannot confirm 
 
 Sharing starts off. When enabled, Dot can read visible sender names, headings and text from new notifications. Some formats are unreadable. Dot Link does not open the source chat or email or reply in the source app.
 
-Leave sharing on during normal updates and restarts. Dot Link checks that the same Dot is connected before sharing. Some older installations registered notifications before sharing was enabled and never saved the record needed to verify that connection. The Mac can still detect notifications but blocks delivery and shows that new items are not reaching Dot. Reconnecting your devices or resetting Accessibility cannot restore that record. Only when a previously verified recipient has changed does the app offer a new sharing choice. A disconnected Mac may miss notifications. Missed items are not replayed.
+Leave sharing on during normal updates and restarts. Dot Link checks that the same Dot is connected before sharing. A disconnected Mac may miss notifications. Missed items are not replayed.
+
+**Can’t verify this is the same Dot as before** means delivery is blocked. The connected Dot may have changed, or an older installation may lack the record needed to verify it. Check which Dot is connected first. If you recognize that Dot and want it to receive new Mac notifications, turn **Share all Mac notifications with Dot** off and back on once. This gives the current Dot fresh permission. If you are unsure, leave sharing blocked. You do not need to pair devices again or reset Accessibility. This step applies only to this warning.
 
 The Mac menu and settings show whether sharing is off, monitoring is paused, access is missing or the connection cannot be verified. The current sharing state appears separately from Dot’s decision on the latest notification. After a restart the Mac waits for a new notification. A forwarded item stays unconfirmed until Dot reads it and chooses to announce, defer or stay silent. A confirmed decision does not prove an announcement appeared in chat or on your glasses.
 

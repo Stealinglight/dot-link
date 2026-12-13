@@ -476,8 +476,11 @@ Dot through the same owner-control mechanism as other sharing choices. If the
 host accepted the request and registration is still pending, restarting the Mac
 relay keeps the same request. Ordinary conversation can continue while it is pending.
 An acquisition event carries an opaque `update_id` and `changed_categories`
-for retained records added or revised in that poll. Retrieval time alone does
-not count. An empty list means no new or revised observation. A subscription
+for retained records added or revised in that poll. If delivery fails, the
+next acquisition event on the same active subscription also includes the
+unacknowledged categories. The relay keeps only the names in memory and
+clears them on acknowledgement or when sharing or reception stops. Retrieval
+time alone does not count. An empty list means no new or revised observation. A subscription
 snapshot or older relay can omit the list. The hint contains no measurements
 and says nothing about when a change happened or whether it matters.
 

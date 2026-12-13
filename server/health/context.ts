@@ -116,6 +116,7 @@ export class HealthContext {
   private responseTail:Promise<unknown>=Promise.resolve();private subscriptionTail:Promise<unknown>=Promise.resolve();
   private setupTail:Promise<unknown>=Promise.resolve();
   private eventTimer?:ReturnType<typeof setTimeout>;private lastEvent?:string;
+  private pendingCategories:Observation['category'][]=[];
   constructor(path:string,options:HealthOptions) {
     this.vault=new HealthVault(path);this.options=options;this.api=options.api??new PolarAPI({now:options.now});this.now=options.now??Date.now;
     this.archive=new PolarArchiveGrant(this.vault,this.now);
@@ -158,6 +159,9 @@ export class HealthContext {
           } finally { release?.(); }
         };
       });
+      // Only a renewal of the same active subscription can inherit a missed hint.
+      if(next.subscription!==this.state.subscription && (!next.subscription || this.active()?.id!==next.subscription.id))
+        this.pendingCategories=[];
       this.state=next;
       if (!previous) this.archive.restore(this.key,next,this.vault.fingerprint!);
     }
@@ -166,7 +170,7 @@ export class HealthContext {
   private advanceRevision() {
     this.revision=nextRevision();this.reads.clear();this.decisions.clear();this.updateDecision=undefined;
   }
-  private invalidate() {this.historyPages.clear();this.generation++;this.epoch=randomUUID();this.advanceRevision();this.abort?.abort();clearTimeout(this.eventTimer);this.lastEvent=undefined;this.changes.emit();}
+  private invalidate() {this.historyPages.clear();this.generation++;this.epoch=randomUUID();this.advanceRevision();this.abort?.abort();clearTimeout(this.eventTimer);this.lastEvent=undefined;this.pendingCategories=[];this.changes.emit();}
   private usable() {const s=this.state;return !this.closed&&this.healthy&&s.enabled&&!s.disconnectPending&&!!s.owner&&this.options.ownerAuthorized(s.owner)&&!!s.connection?.accessToken&&!!s.connection.expiresAt&&s.connection.expiresAt>this.now()&&this.archive.liveSnapshotCurrent();}
   private maintain() {
     if(!this.healthy||!this.key||!this.archive.liveSnapshotCurrent())return;
@@ -512,12 +516,17 @@ export class HealthContext {
     const sub=this.active(),revision=this.revision,generation=this.generation;
     if(!sub||!this.usable()||this.lastEvent===revision||(!this.state.observations.length&&!this.state.profile))return;
     this.lastEvent=revision;const eventId=`evt_${revision}`;
-    // Subscription snapshots have no acquisition delta. Retries reuse the same hint.
-    const data={session_id:SESSION,update_id:revision,...(changedCategories && {changed_categories:changedCategories})};
+    // A later poll can supersede a failed event. Keep only names of retained
+    // categories in memory. A subscription snapshot neither sends nor clears them.
+    const hint=changedCategories && categories.filter(category=>changedCategories.includes(category) ||
+      (this.pendingCategories.includes(category) && this.state.observations.some(row=>row.category===category)));
+    if(hint)this.pendingCategories=hint;
+    const data={session_id:SESSION,update_id:revision,...(hint && {changed_categories:hint})};
     const send=async(attempt:number)=>{if(!this.usable()||generation!==this.generation||revision!==this.revision||this.active()!==sub)return;
       let status=0;try {status=(await this.options.sender.send(sub,eventId,{eventId,name:EVENT,timestamp:new Date(this.now()).toISOString(),data,cursor:null})).status;}catch{}
       if(generation!==this.generation||this.active()!==sub)return;
-      if(status===410){try{this.save({...this.state,subscription:undefined});this.changes.emit();}catch{}}
+      if(status>=200&&status<300&&this.pendingCategories===hint)this.pendingCategories=[];
+      else if(status===410){try{this.save({...this.state,subscription:undefined});this.changes.emit();}catch{}}
       else if((status===0||status===429||status>=500)&&attempt<3){this.eventTimer=setTimeout(()=>{void send(attempt+1).catch(()=>{});},2000*2**attempt);this.eventTimer.unref();}};
     void send(1).catch(()=>{});
   }

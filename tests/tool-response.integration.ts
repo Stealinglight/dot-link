@@ -51,25 +51,26 @@ test('four tool reasons cross authenticated HTTP without leaking content or chan
 
   await reason('announce_notification_to_g2', { notification_id: unknown, text: 'PRIVATE announcement' }, 'notification_unknown');
   await reason('set_notification_disposition', { notification_id: unknown, disposition: 'silent' }, 'notification_unknown');
-  const silent = await f.notification(); excluded.push(silent);
-  const decision = { notification_id: silent, disposition: 'silent' };
+  const silent = await f.notification(); excluded.push(silent.notification_id, silent.recipient_receipt);
+  const decision = { ...silent, disposition: 'silent' };
   const decided = await call('set_notification_disposition', decision);
-  assert.deepEqual(decided.result.structuredContent, { ...decision, stored_for_g2: false, wakeup_scheduled: false });
+  assert.deepEqual(decided.result.structuredContent, { notification_id: silent.notification_id, disposition: decision.disposition, stored_for_g2: false, wakeup_scheduled: false });
   assert.deepEqual(await call('set_notification_disposition', decision), decided);
-  await reason('announce_notification_to_g2', { notification_id: silent, text: 'PRIVATE bypass' }, 'notification_silent');
-  const id = await f.notification(); excluded.push(id);
-  const announcement = { notification_id: id, text: 'PRIVATE announcement' };
+  await reason('announce_notification_to_g2', { ...silent, text: 'PRIVATE bypass' }, 'notification_silent');
+  const notice = await f.notification();
+  const id = notice.notification_id; excluded.push(id, notice.recipient_receipt);
+  const announcement = { ...notice, text: 'PRIVATE announcement' };
   const announced = await call('announce_notification_to_g2', announcement);
   assert.deepEqual(announced.result.structuredContent, { notification_id: id, stored_for_g2: true });
   assert.deepEqual(await call('announce_notification_to_g2', announcement), announced);
   await reason('announce_notification_to_g2', { ...announcement, text: 'PRIVATE conflicting announcement' }, 'announcement_conflict');
-  await reason('set_notification_disposition', { notification_id: id, disposition: 'later' }, 'notification_already_announced');
+  await reason('set_notification_disposition', { ...notice, disposition: 'later' }, 'notification_already_announced');
 
   for (const [path, name, args] of [
     [f.bridgePath, 'reply_to_g2', { utterance_id: (await f.bridge.submit({ id: randomUUID(), text: 'PRIVATE next utterance' })).id, text: 'PRIVATE reply' }],
     [f.bridgePath, 'send_message_to_g2', { message_id: randomUUID(), text: 'PRIVATE next message' }],
-    [f.notificationPath, 'announce_notification_to_g2', { notification_id: await f.notification(), text: 'PRIVATE next announcement' }],
-    [f.notificationPath, 'set_notification_disposition', { notification_id: await f.notification(), disposition: 'silent' }],
+    [f.notificationPath, 'announce_notification_to_g2', { ...await f.notification(), text: 'PRIVATE next announcement' }],
+    [f.notificationPath, 'set_notification_disposition', { ...await f.notification(), disposition: 'silent' }],
   ] as const) {
     mkdirSync(`${path}.tmp`);
     try { await reason(name, args, 'internal_error'); }
@@ -110,7 +111,8 @@ test('read, routing and subscription reasons cross authenticated HTTP with safe 
   f.bridge.status = () => { throw new Error('PRIVATE'); };
   check(await call('tools/call', { name: 'get_status' }), 'internal_error');
   f.bridge.status = status;
-  for (const name of ['utterance.created', 'notification.created', 'location.updated']) {
+  check(await call('events/subscribe', { ...f.subscription, name: 'notification.created' }), 'event_unavailable');
+  for (const name of ['utterance.created', 'location.updated']) {
     const params = { ...f.subscription, name };
     const unsub = { name, arguments: params.arguments, delivery: { mode: 'webhook', url: params.delivery.url } };
     assert((await call('events/subscribe', params)).result);

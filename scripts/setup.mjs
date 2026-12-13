@@ -30,7 +30,7 @@ async function inspect() {
     ['dist/index.html', '端末画面が未ビルドです。導入手順を確認してください。'],
   ]) if (!await exists(path)) issues.push(message);
   if (!await executable([resolve('.runtime/bin/whisper-cli'), '/opt/homebrew/bin/whisper-cli', '/usr/local/bin/whisper-cli'])) issues.push('音声認識用のwhisper-cliがありません。');
-  let bridge = false, subscribed = false, notificationSubscribed = false, notificationReception, device = false, tunnel = false;
+  let bridge = false, subscribed = false, notificationReception, device = false, tunnel = false;
   let key;
   try { key = (await readFile('.runtime/device-key', 'utf8')).trim(); } catch {}
   if (key) {
@@ -40,7 +40,6 @@ async function inspect() {
         const state = await response.json();
         bridge = true;
         subscribed = state.subscribed === true;
-        notificationSubscribed = state.notificationSubscribed === true;
         notificationReception = state.notificationReception;
       }
     } catch {}
@@ -51,14 +50,14 @@ async function inspect() {
   try { tunnel = (await fetch('http://127.0.0.1:3461/readyz', { signal: AbortSignal.timeout(2000) })).ok; } catch {}
   if (!bridge) issues.push('Macの中継が停止しています。「接続設定を自動で整える」で起動できます。');
   else if (!subscribed) issues.push('Dotの音声受信が未接続です。Dot側でG2連携を再開してください。');
-  if (!voiceOnly && bridge && !notificationSubscribed && !['conversation', 'off', 'stopped'].includes(notificationReception)) {
+  if (!voiceOnly && bridge && !['conversation', 'off', 'stopped'].includes(notificationReception)) {
     issues.push(notificationReception === 'storage_unavailable'
       ? 'このMacで通知の記録を利用できないため、通知の共有を停止しています。'
       : 'Macの通知を共有する接続を確認できません。');
   }
   if (!tunnel) issues.push('Dotへの接続が復帰待ちです。続く場合は接続設定を整えてください。');
   if (ts?.state === 'ready' && !device) issues.push('iPhone用の接続先に到達できません。接続設定を整えてください。');
-  return { version: 1, ready: issues.length === 0, origin: ts?.origin, bridge, subscribed, notificationSubscribed, notificationReception, device, tunnel, issues };
+  return { version: 1, ready: issues.length === 0, origin: ts?.origin, bridge, subscribed, notificationReception, device, tunnel, issues };
 }
 async function install() {
   await setupStage('ownership', () => assertOwnedAgents(resolve('.')));

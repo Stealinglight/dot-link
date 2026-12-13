@@ -14,6 +14,7 @@ import {HealthVault} from '../server/health/vault.ts';
 import {NotificationInbox} from '../server/notifications.ts';
 import {PairingAuthority} from '../server/pairing-authority.ts';
 import {WebhookSender} from '../server/webhook.ts';
+import {legacyInbox, notificationFixture} from './notification-fixture.ts';
 
 // Freeze the strict per-item format used by Mac 0.6.6. Its top-level reader
 // strips unknown fields when it next writes the file.
@@ -31,7 +32,7 @@ const rollback = z.object({
   }).strict()).max(100),
 });
 
-async function fixture(t: TestContext, initial: 'legacy' | 'conversation' = 'conversation') {
+async function fixture(t: TestContext) {
   const dir = mkdtempSync(join(tmpdir(), 'notification-rollback-'));
   const path = join(dir, 'notification-state.json');
   const read = () => JSON.parse(readFileSync(path, 'utf8'));
@@ -52,21 +53,19 @@ async function fixture(t: TestContext, initial: 'legacy' | 'conversation' = 'con
   const routing = new DeliveryRouting(join(dir, 'routing.json'), mac, () => false);
   const bridgePath = join(dir, 'bridge-state.json');
   const openBridge = () => new Bridge(bridgePath, sender, hosts, undefined, {now:() => now, routing});
-  const start = () => new NotificationInbox(path, sender, hosts, () => now, routing);
+  const start = () => new NotificationInbox(path, bridge, () => now);
   let bridge = openBridge(), inbox = start();
   t.after(() => { inbox.close(); bridge.close(); mac.close(); rmSync(dir, {recursive:true, force:true}); });
   await bridge.subscribe({name:'utterance.created', arguments:{session_id:'personal-g2'},
     delivery:{mode:'webhook', url:'https://callback.example.test/voice', secret:'whsec_' + randomBytes(32).toString('base64')}});
-  if (initial === 'conversation') inbox.connectConversation(bridge);
   return {
-    dir, path, bridgePath, choice, read, events, now, get inbox() { return inbox; }, get bridge() { return bridge; },
+    dir, path, bridgePath, choice, epoch, read, events, now, get inbox() { return inbox; }, get bridge() { return bridge; },
     restart(state?: unknown) {
       inbox.close();
       bridge.close();
       if (state !== undefined) write(state);
       bridge = openBridge();
       inbox = start();
-      inbox.connectConversation(bridge);
     },
     async notify() {
       const id = randomUUID();
@@ -81,7 +80,7 @@ async function fixture(t: TestContext, initial: 'legacy' | 'conversation' = 'con
 }
 
 test('a failed upgrade preserves the legacy inbox and retries with the same Dot, paired device, history and vault', async t => {
-  const f = await fixture(t, 'legacy');
+  const f = await fixture(t);
   const pairing = join(f.dir, 'pairing'), client = 'http://127.0.0.1:55501';
   const authority = new PairingAuthority(pairing);
   const session = authority.exchange(authority.issue('https://fixture.tailtest.ts.net').code, client)!;
@@ -104,11 +103,13 @@ test('a failed upgrade preserves the legacy inbox and retries with the same Dot,
     key:createHash('sha256').update(proof).digest('hex'), id:randomUUID(), createdAt:new Date(f.now).toISOString(),
     attempts:1, nextAttempt:f.now, delivery:'complete',
   }));
-  await f.inbox.subscribe({name:'notification.created', arguments:{session_id:'personal-g2'},
-    delivery:{mode:'webhook', url:'https://callback.example.test/notifications', secret:'whsec_' + randomBytes(32).toString('base64')}});
-  await f.notify();
+  const legacy = legacyInbox(f.choice, f.now);
+  const at = new Date(f.now).toISOString();
+  legacy.notifications.push({id:randomUUID(), source_app:'Test', title:'Heading', body:'Private example',
+    observed_at:at, source_verification:'accessibility', received_at:at, status:'accepted',
+    sharing_epoch:f.epoch, audience:legacy.subscription.receipt});
+  const original = Buffer.from(JSON.stringify(legacy));
   f.events.length = 0;
-  const original = readFileSync(f.path), legacy = f.read();
   assert.equal(rollback.parse(legacy).notifications.length, 1);
   for (const file of ['location-subscription.json', 'switchbot-consent.json', 'weather-consent.json']) {
     writeFileSync(join(f.dir, file), randomBytes(32));
@@ -127,7 +128,7 @@ test('a failed upgrade preserves the legacy inbox and retries with the same Dot,
   };
 
   mkdirSync(f.path + '.tmp'); // Block the atomic write without changing the original file.
-  f.restart();
+  f.restart(legacy);
   assert.equal(f.inbox.status().notificationReception, 'unavailable');
   await assert.rejects(f.notify(), /connection unavailable/);
   assert.deepEqual(f.events, []);
@@ -146,6 +147,28 @@ test('a failed upgrade preserves the legacy inbox and retries with the same Dot,
   assert.equal(f.inbox.pending(lookup).app_control?.recipient_receipt, ticket.recipient_receipt);
   verify();
 });
+
+for (const state of ['active', 'expired', 'missing receipt']) {
+  test(`a pre-receipt item cannot acquire new permission during upgrade or rollback (${state})`, async t => {
+    const f = await notificationFixture(t, 'registered');
+    const {source} = f.previousItem();
+    const old = f.snapshot();
+    delete old.notifications[0].audience;
+    if (state === 'missing receipt') delete old.subscription.receipt;
+    if (state === 'expired') f.expireLegacy();
+    writeFileSync(f.path, JSON.stringify(old));
+    await f.restart();
+    // 0.6.6 authorizes receipt-less rows only for the saved legacyRecipient.
+    // A later renewal must not turn an expired or missing receipt into permission.
+    const snapshot = f.snapshot();
+    assert.equal(snapshot.legacyRecipient, state === 'active' ? source.recipient_receipt : null);
+    assert.deepEqual(snapshot.subscription, old.subscription);
+    assert.deepEqual(rollback.parse(snapshot).notifications, old.notifications);
+    assert.deepEqual(f.relay.inbox.pending(source).notifications, []);
+    assert.deepEqual(f.relay.inbox.pending({notification_id:source.notification_id}).notifications, []);
+    assert.deepEqual(f.events, []);
+  });
+}
 
 test('a migration probe and its retries stay local even when a verified conversation can receive notifications', async t => {
   const f = await fixture(t);

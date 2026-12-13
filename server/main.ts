@@ -60,7 +60,7 @@ if (tokens.notification) {
     // replaced with an empty inbox that forgets the recipient or a stop.
     const file = lstatSync(path, {throwIfNoEntry:false});
     if (file && !file.isFile()) throw new Error('Invalid notification storage');
-    notifications = new NotificationInbox(path, new WebhookSender(safePost(hosts)), hosts, Date.now, routing);
+    notifications = new NotificationInbox(path, bridge);
   } catch { console.error('Mac notification storage unavailable; ordinary conversation remains available'); }
 }
 const appExecutable = process.env.DOT_LINK_APP_RUNTIME === '1' ? fileURLToPath(new URL('../../../MacOS/DotLink', import.meta.url)) : undefined;
@@ -139,7 +139,6 @@ try {activation.push(new SharingActivation(health.activationStore,bridge,health,
 catch {console.error('Health activation unavailable; ordinary conversation remains available');}
 try { activation.push(new SharingActivation(resolve('.runtime/sharing-activation.json'), bridge, locations)); }
 catch { console.error('Sharing activation unavailable; ordinary conversation remains available'); }
-notifications?.connectConversation(bridge);
 let places: PlaceAssociations | undefined;
 let placeTimer: NodeJS.Timeout | undefined;
 if (appExecutable) {

@@ -16,7 +16,7 @@ import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { readFileSync } from 'node:fs';
 import { Bridge, NoUtteranceSubscriptionError, eventDefinition, replyTool, statusTool, observationTime, pendingTool, recentAnnouncementsTool, sendMessageTool } from './bridge.ts';
-import { NotificationInbox, notificationEvent, pendingNotificationsTool, announceNotificationTool, notificationDispositionTool } from './notifications.ts';
+import { NotificationInbox, pendingNotificationsTool, announceNotificationTool, notificationDispositionTool } from './notifications.ts';
 import { LocationContext, locationEvent, locationContextTool, locationResponseTool } from './location.ts';
 import { mobilityContextTool } from './mobility/context.ts';
 import { LocationResponseError } from './location-response-error.ts';
@@ -170,10 +170,10 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
   try {
     let result: unknown;
     switch (method) {
-      case 'server/discover': result = { ...(notifications?.usesConversation ? notificationWorkflow : {}), resultType: 'complete', supportedVersions: ['2026-07-28'], capabilities: { tools: {}, events: {} }, serverInfo: { name: 'even-g2-dot', version: packageVersion } }; break;
-      case 'initialize': result = { ...(notifications?.usesConversation ? notificationWorkflow : {}), protocolVersion: '2025-11-25', serverInfo: { name: 'even-g2-dot', version: packageVersion }, capabilities: { tools: {}, events: {}, experimental: { events: {} } } }; break;
+      case 'server/discover': result = { ...(notifications ? notificationWorkflow : {}), resultType: 'complete', supportedVersions: ['2026-07-28'], capabilities: { tools: {}, events: {} }, serverInfo: { name: 'even-g2-dot', version: packageVersion } }; break;
+      case 'initialize': result = { ...(notifications ? notificationWorkflow : {}), protocolVersion: '2025-11-25', serverInfo: { name: 'even-g2-dot', version: packageVersion }, capabilities: { tools: {}, events: {}, experimental: { events: {} } } }; break;
       case 'ping': result = {}; break;
-      case 'events/list': result = { events: [eventDefinition, ...(notifications && !notifications.usesConversation ? [notificationEvent] : []), ...(locations ? [locationEvent] : []), ...(health ? [healthEvent] : [])] }; break;
+      case 'events/list': result = { events: [eventDefinition, ...(locations ? [locationEvent] : []), ...(health ? [healthEvent] : [])] }; break;
       case 'events/subscribe':
       case 'events/unsubscribe': {
         const p = z.object({ name: z.string().min(1) }).safeParse(params);
@@ -184,10 +184,13 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
         }
         // An old unsubscribe must still be honored. A new registration would
         // create a second destination for the same owner's notifications.
-        if (name === 'notification.created' && notifications?.usesConversation && method === 'events/subscribe') {
-          throw new ToolRejection('event_unavailable', 'Notifications use the existing conversation. Do not create or renew a separate task.');
+        if (name === 'notification.created') {
+          if (!notifications || method !== 'events/unsubscribe') {
+            throw new ToolRejection('event_unavailable', 'Notifications use the existing conversation. Do not create or renew a separate task.');
+          }
+          return { jsonrpc: '2.0', id, ...await subscriptionResponse(() => notifications.unsubscribe(params)) };
         }
-        const feature = name === 'utterance.created' ? bridge : name === 'notification.created' ? notifications : name === 'health.updated' ? health : locations;
+        const feature = name === 'utterance.created' ? bridge : name === 'health.updated' ? health : locations;
         if (!feature) throw new ToolRejection('event_unavailable', 'The event is unavailable. Refresh events/list and use an available event.');
         return { jsonrpc: '2.0', id, ...await subscriptionResponse(() =>
           method === 'events/subscribe' ? feature.subscribe(params) : feature.unsubscribe(params)) };
@@ -462,7 +465,6 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
       }
       if (request.url === '/api/messages' && request.method === 'GET') {
         const messages = history(historyOwner, paired());
-        response.once('finish', () => notifications?.markClientResponse(messages.map(n => n.id)));
         send(200, messages); return;
       }
       if (request.url === '/api/notifications/status' && request.method === 'POST') {
@@ -501,7 +503,6 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
             send(401, {error: 'Current pairing required'}); return;
           }
           const value = snapshot(historyOwner, paired());
-          response.once('finish', () => notifications?.markClientResponse(value.messages.map(n => n.id)));
           const challenge = historyOwner && runtime ? availability?.challenge(historyOwner, runtime) : undefined;
           const receipt = historyOwner && runtime && availability?.currentRuntime(historyOwner,runtime)
             ? notifications?.offerDeviceReceipt(value.messages.map(m=>m.id),historyOwner,runtime) : undefined;

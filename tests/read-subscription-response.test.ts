@@ -69,7 +69,7 @@ test('routing distinguishes malformed, unknown and unavailable operations before
   }
 });
 
-for (const name of ['utterance.created', 'notification.created', 'location.updated']) {
+for (const name of ['utterance.created', 'location.updated']) {
   test(`${name}: subscription reasons, renewal, no-op removal and challenge compatibility`, async t => {
     const f = await toolFixture(t);
     const call = (method: string, params: unknown) => rpc(f.bridge, { jsonrpc: '2.0', id: 7, method, params }, f.inbox, f.location) as Promise<any>;
@@ -104,11 +104,11 @@ for (const name of ['utterance.created', 'notification.created', 'location.updat
 
   for (const failure of ['write', 'rename']) test(`${name}: failed ${failure} preserves subscription state and identical retry`, async t => {
     const f = await toolFixture(t);
-    const path = name === 'utterance.created' ? f.bridgePath : name === 'notification.created' ? f.notificationPath : join(f.directory, 'location.json');
-    const feature = name === 'utterance.created' ? f.bridge : name === 'notification.created' ? f.inbox : f.location;
+    const path = name === 'utterance.created' ? f.bridgePath : join(f.directory, 'location.json');
+    const feature = name === 'utterance.created' ? f.bridge : f.location;
     const subscribed = () => {
       const status = feature.status() as any;
-      return status.subscribed ?? status.notificationSubscribed ?? status.locationSubscribed;
+      return status.subscribed ?? status.locationSubscribed;
     };
     const params = { ...f.subscription, name };
     const unsub = { name, arguments: params.arguments, delivery: { mode: 'webhook', url: params.delivery.url } };

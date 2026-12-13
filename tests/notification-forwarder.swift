@@ -7,7 +7,7 @@ final class FixtureProtocol: URLProtocol {
     private static var statusReply: Data?
     static func confirm(_ records: [[String: Any]], decision: String? = nil) {
         lock.lock(); defer { lock.unlock() }
-        var reply: [String: Any] = ["notificationSubscribed": true, "notificationReception": "conversation",
+        var reply: [String: Any] = ["notificationReception": "conversation",
             "notificationConversation": "confirmed", "notifications": records]
         reply["notificationLatestDecision"] = decision
         statusReply = try! JSONSerialization.data(withJSONObject: reply)
@@ -41,8 +41,8 @@ final class FixtureProtocol: URLProtocol {
                 "notificationActivation": "failed", "notificationSubscriptionExpired": true,
                 "notificationConversation": "confirmed", "notifications": []])
         } else {
-            // A previous relay can report readiness without a reception state.
-            data = try! JSONSerialization.data(withJSONObject: ["notificationSubscribed": true, "notifications": []])
+            data = try! JSONSerialization.data(withJSONObject: ["notificationReception": "conversation",
+                "notificationConversation": "unconfirmed", "notifications": []])
         }
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type":"application/json"])!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data); client?.urlProtocolDidFinishLoading(self)
@@ -78,8 +78,7 @@ let sharingID = UUID().uuidString.lowercased()
 forwarder.syncSharing(id: sharingID)
 forwarder.refreshStatus()
 wait { forwarder.statusAvailable }
-check(forwarder.subscriptionReady == false && forwarder.reception?.state == "conversation")
-check(forwarder.reception?.expired == true && forwarder.reception?.activation == "failed")
+check(forwarder.reception?.state == .conversation)
 func status(_ reception: NotificationReception?, suspended: Bool = false, migrating: Bool = false,
             migrationRequested: Bool = false, paused: Bool = false, sharing: Bool = true,
             trusted: Bool = true, observing: Bool = true, ledgerHealthy: Bool = true) -> NotificationStatus {
@@ -96,26 +95,20 @@ check(status(confirmed, paused: true) == .paused)
 check(status(confirmed, trusted: false) == .permission)
 check(status(confirmed, observing: false) == .waitingForObserver)
 check(status(confirmed, ledgerHealthy: false) == .onHold)
-let expired = NotificationReception(["notificationSubscribed": false, "notificationReception": "needs_attention",
-                                     "notificationActivation": "failed", "notificationSubscriptionExpired": true])
-check(status(expired) == .expiredFailed)
-check(status(expired, trusted: false, observing: false) == .permission)
-check(status(expired, trusted: true, observing: false) == .waitingForObserver)
-check(status(expired, trusted: true, observing: true) == .expiredFailed)
-check(status(expired, paused: true, trusted: false) == .paused)
-check(status(expired, suspended: true, sharing: false) == .paused)
-check(status(expired, sharing: false, trusted: false) == .sharingOff)
-check(status(expired, migrating: true, trusted: false) == .migration)
-check(status(expired, migrating: true, migrationRequested: true, trusted: false) == .permission)
-check(status(expired, migrating: true, migrationRequested: true) == .migration)
+check(status(confirmed, paused: true, trusted: false) == .paused)
+check(status(confirmed, suspended: true, sharing: false) == .paused)
+check(status(confirmed, sharing: false, trusted: false) == .sharingOff)
+check(status(confirmed, migrating: true, trusted: false) == .migration)
+check(status(confirmed, migrating: true, migrationRequested: true, trusted: false) == .permission)
+check(status(confirmed, migrating: true, migrationRequested: true) == .migration)
 check(status(nil) == .checking)
-let ready = NotificationReception(["notificationSubscribed": true, "notificationReception": "ready"])
-check(status(ready) == .ready)
-check(status(ready, sharing: false) == .sharingOff)
-check(status(ready, ledgerHealthy: false) == .onHold)
-check(status(ready, paused: true) == .paused)
-check(status(ready, trusted: false) == .permission)
-check(status(NotificationReception(["notificationSubscribed": true, "notificationReception": "off"])) == .checking)
+// An older relay's registration is never evidence of a working conversation.
+check(NotificationReception(["notificationSubscribed": true]) == nil)
+for old in ["ready", "preparing", "needs_attention"] {
+    let reply = NotificationReception(["notificationSubscribed": true, "notificationReception": old,
+        "notificationConversation": "confirmed", "notificationSubscriptionExpired": true, "notificationActivation": "failed"])
+    check(reply == nil && status(reply) == .checking)
+}
 for subscribed in [true, false] {
     var upgrade: [String: Any] = ["notificationReception": "conversation", "notificationSubscribed": subscribed,
                                   "notificationUpgradeUnconfirmed": true, "notificationConversation": "available"]
@@ -134,33 +127,21 @@ for subscribed in [true, false] {
     upgrade["notificationReception"] = "unavailable"
     check(status(NotificationReception(upgrade)) == .conversationUnavailable)
 }
-func remote(_ state: String, expired: Bool = false, activation: String? = nil, conversation: String? = nil) -> NotificationStatus {
-    var value: [String: Any] = ["notificationSubscribed": false, "notificationReception": state,
-                                "notificationSubscriptionExpired": expired]
-    value["notificationActivation"] = activation
+func remote(_ state: String, conversation: String? = nil) -> NotificationStatus {
+    var value: [String: Any] = ["notificationReception": state]
     value["notificationConversation"] = conversation
     return status(NotificationReception(value))
 }
-check(remote("preparing") == .preparing)
-check(remote("preparing", activation: "accepted") == .waitingForDot)
-check(remote("preparing", expired: true) == .expired)
-check(remote("preparing", expired: true, activation: "pending") == .expiredWaiting)
-check(remote("preparing", expired: true, activation: "accepted") == .expiredWaiting)
-check(remote("stopped", expired: true) == .stopped)
-check(remote("needs_attention") == .failed)
-check(remote("needs_attention", expired: true) == .expiredFailed)
-check(remote("preparing", expired: true, activation: "accepted", conversation: "available") == .waitingForNotification)
-check(remote("needs_attention", expired: true, activation: "failed", conversation: "unconfirmed") == .latestUnconfirmed)
-check(remote("needs_attention", expired: true, conversation: "unknown") == .expiredFailed)
-check(remote("stopped", expired: true, conversation: "confirmed") == .stopped)
-check(remote("off", expired: true, conversation: "confirmed") == .checking)
+check(remote("stopped") == .stopped)
+check(remote("stopped", conversation: "confirmed") == .stopped)
+check(remote("off", conversation: "confirmed") == .checking)
 check(remote("conversation") == .checking)
-check(remote("conversation", expired: true, activation: "failed", conversation: "unknown") == .checking)
-check(remote("unavailable", expired: true, activation: "failed", conversation: "confirmed") == .conversationUnavailable)
-check(status(NotificationReception(["notificationReception": "unavailable"])) == .conversationUnavailable)
-check(status(NotificationReception(["notificationReception": "storage_unavailable"])) == .onHold)
-check(remote("storage_unavailable", expired: true, activation: "failed", conversation: "confirmed") == .onHold)
-check(status(NotificationReception(["notificationReception": "recipient_mismatch"])) == .recipientUnverified)
+check(remote("conversation", conversation: "unknown") == .checking)
+check(remote("unavailable", conversation: "confirmed") == .conversationUnavailable)
+check(remote("unavailable") == .conversationUnavailable)
+check(remote("storage_unavailable") == .onHold)
+check(remote("storage_unavailable", conversation: "confirmed") == .onHold)
+check(remote("recipient_mismatch") == .recipientUnverified)
 let mismatch = NotificationReception(["notificationReception": "recipient_mismatch", "notificationRecipientChanged": true])
 check(status(mismatch) == .recipientMismatch)
 check(status(mismatch, sharing: false) == .sharingOff)
@@ -169,7 +150,7 @@ check(status(mismatch, paused: true) == .paused)
 check(status(mismatch, trusted: false) == .permission)
 check(status(mismatch, observing: false) == .waitingForObserver)
 check(status(mismatch, ledgerHealthy: false) == .onHold)
-check(remote("recipient_mismatch", expired: true, activation: "failed", conversation: "confirmed") == .recipientUnverified)
+check(remote("recipient_mismatch", conversation: "confirmed") == .recipientUnverified)
 check(remote("stopped", conversation: "recipient_mismatch") == .stopped)
 check(remote("unavailable", conversation: "recipient_mismatch") == .conversationUnavailable)
 check(remote("conversation", conversation: "recipient_mismatch") == .checking)
@@ -216,8 +197,8 @@ check(FixtureProtocol.posts.isEmpty)
 FixtureProtocol.failNextPost()
 forwarder.observe(fixture("first", source: ""), selected: true)
 wait { forwarder.ledger.entries.first { $0.identity == NotificationReader.opaqueIdentity("first") }?.stage == "dot_notified" }
-wait { forwarder.subscriptionReady == true && forwarder.reception?.state == nil }
-check(status(forwarder.reception) == .ready && forwarder.reception?.expired == false && forwarder.reception?.activation == nil)
+wait { status(forwarder.reception) == .latestUnconfirmed }
+check(forwarder.latestStage == "dot_notified")
 check(FixtureProtocol.posts.count == 2)
 check(FixtureProtocol.posts[0]["sharing_id"] as? String == sharingEpoch)
 check(FixtureProtocol.posts[1]["sharing_id"] as? String == sharingEpoch)
@@ -294,7 +275,6 @@ onChange = {}
 FixtureProtocol.confirm([record(newestID, decided: true)], decision: "silent")
 wait { forwarder.refreshStatus(); return forwarder.ledger.entry(newest)?.stage == "dot_silent" }
 check(status(forwarder.reception) == .latestConfirmed)
-check(forwarder.subscriptionReady == true)
 check(forwarder.latestStage == "dot_silent")
 // A later relay item can be outside the IDs requested by this Mac. Never
 // carry an older silent or deferred explanation onto another confirmation.

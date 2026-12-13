@@ -1,138 +1,20 @@
-import test, {type TestContext} from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash, randomBytes, randomUUID} from 'node:crypto';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {randomUUID} from 'node:crypto';
 import {setImmediate} from 'node:timers/promises';
-import {Bridge} from '../server/bridge.ts';
-import {DeliveryRouting} from '../server/delivery-routing.ts';
-import {G2DeliveryAvailability} from '../server/g2-availability.ts';
 import {rpc} from '../server/http.ts';
-import {LocationContext} from '../server/location.ts';
-import {NotificationInbox} from '../server/notifications.ts';
-import {WebhookSender} from '../server/webhook.ts';
-
-async function fixture(t: TestContext, scenario?: 'registered' | 'missing proof' | 'with location' | 'gone') {
-  const root = mkdtempSync(join(tmpdir(), 'notification-continuity-'));
-  let time = Date.now();
-  const now = () => time;
-  let id = randomUUID(), epoch = randomUUID(), active = false;
-  const share = (enabled = true, fresh = false) => {
-    if (fresh) id = randomUUID();
-    if (enabled && (!active || fresh)) epoch = randomUUID();
-    active = enabled;
-    writeFileSync(join(root, 'notification-sharing.json'),
-      JSON.stringify({version: 1, id, epoch, enabled, updatedAt: now()}), {mode: 0o600});
-  };
-  const hosts = ['callback.example.test'];
-  const subscription = (name: string, path: string) => ({name, arguments: {session_id: 'personal-g2'},
-    delivery: {mode: 'webhook', url: 'https://callback.example.test/' + path, secret: 'whsec_' + randomBytes(32).toString('base64')}});
-  const voice = subscription('utterance.created', 'voice'), direct = subscription('notification.created', 'notifications');
-  const events: {url: string; name: string; data: Record<string, string>}[] = [];
-  const sender = new WebhookSender(async (url, raw) => {
-    const event = JSON.parse(raw);
-    if (event.type === 'verification') return {status: 200, body: JSON.stringify({challenge: event.challenge})};
-    events.push({...event, url});
-    if (scenario === 'gone' && event.data.source === 'mac_notification' && events.length === 1) return {status:410, body:'{}'};
-    return {status: 202, body: '{}'};
-  });
-  function start() {
-    // This fixture has no connected glasses. Resolve the offline route immediately.
-    const mac = new G2DeliveryAvailability(() => false, undefined, undefined, 0);
-    const routing = new DeliveryRouting(join(root, 'routing.json'), mac, owner => owner === 'device');
-    const bridge = new Bridge(join(root, 'bridge.json'), sender, hosts, undefined, {now, routing});
-    const inbox = new NotificationInbox(join(root, 'notifications.json'), sender, hosts, now, routing);
-    const locations = scenario === 'with location' ? new LocationContext(join(root, 'location.json'), sender, hosts,
-      (input, guard, context) => bridge.sendMessage(input, guard, context), now) : undefined;
-    return {bridge, inbox, locations, close() { locations?.close(); inbox.close(); bridge.close(); mac.close(); }};
-  }
-  let relay: ReturnType<typeof start>;
-  t.after(() => { relay?.close(); rmSync(root, {recursive: true, force: true}); });
-  relay = start();
-  const request = (method: string, params: object = {}) =>
-    rpc(relay.bridge, {jsonrpc: '2.0', id: 1, method, params}, relay.inbox, relay.locations) as Promise<any>;
-  const call = (name: string, args: object) => request('tools/call', {name, arguments: args});
-  async function tool(name: string, args: object = {}) {
-    const response = await call(name, args);
-    assert.equal(response.error, undefined, JSON.stringify(response.error));
-    return response.result.structuredContent;
-  }
-  await relay.bridge.subscribe(voice);
-  time += 10;
-  share();
-  function legacyRequest(exhausted: boolean) {
-    const key = createHash('sha256').update(JSON.stringify(['notification-input-v1', id, relay.bridge.inputDestination()!.id])).digest('hex');
-    const record = {key, id:randomUUID(), createdAt:new Date(now()).toISOString()};
-    writeFileSync(join(root, 'notification-sharing-activation.json'), JSON.stringify(exhausted
-      ? {...record, attempts:2, nextAttempt:now() + 240_000, delivery:'failed',
-          reminder:{id:randomUUID(), createdAt:new Date(now() + 120_000).toISOString()}}
-      : {...record, attempts:1, nextAttempt:now(), delivery:'complete'}), {mode: 0o600});
-  }
-  if (scenario === 'registered' || scenario === 'missing proof') {
-    // Reproduce a pre-upgrade relay with a separate receiver and no conversation binding.
-    if (scenario === 'registered') legacyRequest(false);
-    time += 100;
-    await relay.inbox.subscribe({...direct, ttlMs: 1000});
-  } else relay.inbox.connectConversation(relay.bridge);
-  await setImmediate();
-  const item = () => ({id: randomUUID(), sharing_id: epoch, observed_at: new Date(now()).toISOString(),
-    source_verification: 'accessibility', source_app: 'Fixture Mail', title: 'Private heading', body: 'Private content'});
-  async function notify(destination = voice) {
-    const input = item(), index = events.length;
-    await relay.inbox.submit(input);
-    assert.equal(events.length, index + 1);
-    const event = events[index];
-    assert.equal(event.url, destination.delivery.url);
-    assert.equal(event.name, 'utterance.created');
-    assert.equal(event.data.source, 'mac_notification');
-    assert.equal(event.data.notification_id, input.id);
-    const receipt = event.data.recipient_receipt;
-    assert.notEqual(receipt, event.data.utterance_id);
-    assert.notEqual(input.id, event.data.utterance_id);
-    assert.match(receipt, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
-    assert.notEqual(receipt, input.id);
-    assert.equal(event.data.text, '[Dot Link app control] Mac notification');
-    assert.deepEqual(Object.keys(event.data).sort(), [
-      'notification_id', 'recipient_receipt', 'session_id', 'source', 'text', 'utterance_id',
-    ]);
-    assert.doesNotMatch(JSON.stringify(event), /Fixture Mail|Private heading|Private content/);
-    return {input, source: {notification_id: input.id, recipient_receipt: receipt}};
-  }
-  const stop = (sub: typeof voice) => ({name:sub.name, arguments:sub.arguments, delivery: {mode:'webhook', url:sub.delivery.url}});
-  return {request, call, tool, notify, events, item, share, voice, direct, subscription, stop, now, get relay() { return relay; },
-    async upgradeWithoutChoice() {
-      relay.close();
-      const file = join(root, 'notifications.json');
-      const saved = JSON.parse(readFileSync(file, 'utf8'));
-      delete saved.subscription.sharingChoice;
-      writeFileSync(file, JSON.stringify(saved));
-      share(false);
-      relay = start();
-      relay.inbox.connectConversation(relay.bridge);
-    },
-    earlierActivity(outbound: boolean) {
-      const file = join(root, 'bridge.json');
-      relay.close();
-      const saved = JSON.parse(readFileSync(file, 'utf8'));
-      const recipient = saved.subscription.recipient, createdAt = new Date(now() - 101).toISOString();
-      if (outbound) saved.outbound = [{message_id:randomUUID(), createdAt, text:'Test', device_owner:'device',
-        audience:JSON.stringify([recipient, 'device'])}];
-      else saved.messages = [{id:randomUUID(), createdAt, text:'Test', recipient, status:'accepted'}];
-      writeFileSync(file, JSON.stringify(saved));
-      relay = start();
-    },
-    advance(ms: number, heartbeat = true) { time += ms; if (heartbeat) share(); },
-    expireLegacy() { time += 1001; legacyRequest(true); time += 240_001; share(); },
-    async restart() { relay.close(); relay = start(); relay.inbox.connectConversation(relay.bridge); await setImmediate(); }};
-}
+import {notificationFixture as fixture} from './notification-fixture.ts';
 
 test('discovery describes the notification workflow only on the shared connection', async t => {
   const f = await fixture(t, 'registered');
-  const read = async () => (await Promise.all(['initialize', 'server/discover'].map(method => f.request(method))))
-    .map(response => response.result.instructions);
-  assert.deepEqual(await read(), [undefined, undefined]);
+  const methods = ['initialize', 'server/discover'];
+  for (const method of methods) {
+    const response:any = await rpc(f.relay.bridge, {jsonrpc:'2.0', id:1, method, params:{}});
+    assert.equal(response.result.instructions, undefined);
+  }
   await f.restart();
+  const read = async () => (await Promise.all(methods.map(method => f.request(method))))
+    .map(response => response.result.instructions);
   const [instructions, discovery] = await read();
   assert.equal(discovery, instructions);
   assert.ok(instructions.length <= 512);
@@ -522,11 +404,7 @@ test('a different conversation needs a fresh sharing choice and cannot read earl
 for (const expired of [false, true]) {
   test(`unchanged speech-only receiver stays visibly unverified with an ${expired ? 'expired' : 'active'} old registration`, async t => {
     const f = await fixture(t, 'registered');
-    const before = f.item();
-    await f.relay.inbox.submit(before);
-    const legacy = {notification_id:before.id, recipient_receipt:f.events[0].data.recipient_receipt};
-    assert.equal((await f.tool('get_pending_notifications', legacy)).notifications.length, 1);
-    await f.tool('set_notification_disposition', {...legacy, disposition:'silent'});
+    f.previousItem(true);
     if (expired) f.expireLegacy();
     const local = () => f.relay.inbox.deliveryStatus({ids:[]});
     for (let i=0; i<2; i++) {
@@ -549,7 +427,8 @@ for (const expired of [false, true]) {
       assert.equal(poll.notificationUpgradeUnconfirmed, true);
       assert.equal(poll.notificationConversation, 'unconfirmed');
     }
-    assert.deepEqual(f.events.map(e => e.name), ['notification.created', 'utterance.created', 'utterance.created']);
+    assert.deepEqual(f.events.map(e => e.name), ['utterance.created', 'utterance.created']);
+    assert.ok(f.attempts.every(url => url === f.voice.delivery.url));
   });
 }
 
@@ -579,15 +458,13 @@ test('a conversation decision clears the upgrade warning without confirming a la
 for (const expired of [false, true]) {
   test(`a legacy receiver migrates ${expired ? 'after' : 'before'} expiry without replay or a second route`, async t => {
     const f = await fixture(t, 'registered');
-    const previous = f.item();
-    await f.relay.inbox.submit(previous);
-    assert.equal(f.events[0].name, 'notification.created');
+    const {input:previous, source:oldSource} = f.previousItem();
     if (expired) f.expireLegacy();
     await f.restart();
     assert.equal((await f.tool('get_status')).notificationReception, 'conversation');
-    const oldSource = {notification_id:previous.id, recipient_receipt:f.events[0].data.recipient_receipt};
     assert.deepEqual((await f.tool('get_pending_notifications', oldSource)).notifications, []);
     await f.relay.inbox.submit(previous);
+    assert.equal(f.events.length, 0);
     const {input, source} = await f.notify();
     assert.equal((await f.tool('get_pending_notifications', source)).notifications[0].notification_id, input.id);
     await f.tool('set_notification_disposition', {...source, disposition:'silent'});
@@ -596,7 +473,8 @@ for (const expired of [false, true]) {
     await f.restart();
     await f.relay.inbox.submit(input);
     await f.notify();
-    assert.deepEqual(f.events.map(e => e.name), ['notification.created', 'utterance.created', 'utterance.created']);
+    assert.deepEqual(f.events.map(e => e.name), ['utterance.created', 'utterance.created']);
+    assert.ok(f.attempts.every(url => url === f.voice.delivery.url));
   });
 }
 
@@ -604,14 +482,13 @@ for (const renewLegacy of [false, true]) {
   test(`the same conversation migrates after 20 renewals ${renewLegacy ? 'with' : 'without'} legacy notification renewals`, async t => {
     const f = await fixture(t, 'registered');
     f.earlierActivity(renewLegacy);
-    if (renewLegacy) await f.relay.inbox.subscribe(f.direct);
-    else f.expireLegacy();
+    if (!renewLegacy) f.expireLegacy();
     // Roll the original grant out of the 16-entry history before the first upgrade.
     for (let i = 0; i < 20; i++) {
       f.advance(12 * 3600_000);
       await f.relay.bridge.subscribe(f.voice);
-      if (renewLegacy) await f.relay.inbox.subscribe(f.direct);
     }
+    if (renewLegacy) f.rotatedHistory();
     await f.restart();
     const {input, source} = await f.notify();
     assert.equal(f.events.length, 1);

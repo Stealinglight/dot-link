@@ -255,7 +255,7 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
             precondition(NotificationStatus.recipientUnverified.helpKey == "mac.notification_recipient_mismatch_help")
             precondition(NotificationStatus.recipientUnverified.indicator == .attention)
             for state in NotificationStatus.allCases + [.permission, .recipientMismatch, .recipientUnverified, .conversationUnavailable,
-                                                         .recipientMismatch, .stopped, .expiredFailed, .ready] {
+                                                         .recipientMismatch, .stopped, .latestUnconfirmed, .latestConfirmed] {
                 controller.displayStatus(state, trusted: state != .permission)
                 sut.window.contentView!.layoutSubtreeIfNeeded()
                 sut.stack.layoutSubtreeIfNeeded()
@@ -270,7 +270,7 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
                 precondition(controller.sharingIntentID == choice && controller.shareAllNotifications == enabled && controller.paused == paused)
                 precondition(help.stringValue.contains("Dot Link.app") == (state == .permission))
                 precondition(help.stringValue.contains("−") == (state == .permission))
-                precondition((state.indicator == .ready) == (state == .ready || state == .latestConfirmed))
+                precondition((state.indicator == .ready) == (state == .latestConfirmed))
                 for field in [title, help, secondary, controller.testLabel!, controller.stateLabel] where !field.isHidden {
                     let bounds = NSRect(x: 0, y: 0, width: field.frame.width, height: 1000)
                     let required = field.cell!.cellSize(forBounds: bounds)

@@ -266,21 +266,18 @@ The event domains use these reasons for `events/subscribe` and `events/unsubscri
 | `invalid_arguments` | Correct the selected event's arguments/delivery envelope. |
 | `callback_destination_rejected` | Supply a valid, allowed HTTPS callback URL. |
 | `invalid_signing_secret` | Supply a valid webhook signing secret. |
-| `subscription_conflict` | Another callback is active or reserved after Mac notification expiry. Keep the saved receiver during recovery. Unsubscribe it only for an intentional replacement. |
+| `subscription_conflict` | Another callback is active for this event. Keep the existing receiver. Unsubscribe it only for an intentional replacement. |
 | `challenge_failed` | Callback verification failed; inspect the callback endpoint before retrying. This retains code `-32015` and message `CallbackEndpointError`. |
 | `subscription_changed` | The subscription was removed or superseded during verification. Check current reception before trying again. |
-| `subscription_expired` | The requested notification lifetime elapsed before the verified registration could be stored. Check current reception and request a fresh lifetime only if still needed. |
 | `verification_busy` | Too many callback verifications are already running (code `-32016`). Nothing changed; retry the same subscription shortly. |
 | `internal_error` | An unexpected failure occurred; the outcome is unconfirmed. |
 
 The destination, secret, conflict and challenge reasons apply to subscription
 creation/renewal. Unsubscription keeps its existing no-op success for an absent
-or different URL. For Mac notification sharing, expiry alone does not allow
-another callback to take over the same sharing choice. A conflicting callback
-receives `subscription_conflict`. Preserve the saved receiver during recovery.
-Only a verified registration or renewal grants a new notification deadline.
-Omitted or null lifetimes receive 24 hours. Positive integer requests are
-capped at 24 hours. Persist subscription replacement/removal before publishing the
+or different URL. A Mac notification uses the existing conversation. A dedicated
+notification registration or renewal returns `event_unavailable`. A matching
+old unsubscribe still stops the original sharing choice. It cannot stop a new
+opt-in. Persist subscription replacement/removal before publishing the
 new in-memory state; a failed write/rename leaves the previous state available
 for an identical retry. This does not promise rollback of external verification
 or subsequent delivery side effects.

@@ -75,7 +75,7 @@ async function fixture(t: TestContext, legacyQuestion?: string) {
     const places = new PlaceAssociations(store, undefined, (id, confirming) => bridge.currentDesignationQuestion(id, confirming),
       () => now, candidate => pairing.isSoleAuthorizedSubject(candidate));
     await places.maintain();
-    const inbox = new NotificationInbox(join(directory,'notifications.json'),sender,['callback.example.test'],()=>now,routing);
+    const inbox = new NotificationInbox(join(directory,'notifications.json'),bridge,()=>now);
     const relay = bridgeServer(bridge, tokens, inbox, undefined, undefined, undefined, undefined, undefined, undefined,
       availability, undefined, decisionFactorReaders, places);
     const url = await listen(relay);
@@ -106,15 +106,17 @@ async function fixture(t: TestContext, legacyQuestion?: string) {
     };
     async function notification() {
       const id=randomUUID();
-      const subscribed=await rpc('events/subscribe',{name:'notification.created',arguments:{session_id:'personal-g2'},
-        delivery:{mode:'webhook',url:'https://callback.example.test/notification',secret:'whsec_'+randomBytes(32).toString('base64')}});
-      assert.ok(subscribed.result);
+      const epoch=randomUUID();
+      writeFileSync(join(directory,'notification-sharing.json'), JSON.stringify({version:1,id:randomUUID(),epoch,updatedAt:now,enabled:true}));
       const result=await fetch(url+'/api/notifications',{method:'POST',headers:{Authorization:'Bearer '+tokens.notification,'Content-Type':'application/json'},
-        body:JSON.stringify({id,source_app:'Fixture Schedule',title:'Synthetic reminder',body:'An unrelated event',
+        body:JSON.stringify({id,sharing_id:epoch,source_app:'Fixture Schedule',title:'Synthetic reminder',body:'An unrelated event',
           observed_at:new Date(now).toISOString(),source_verification:'accessibility'})});
       assert.equal(result.status,200);
       assert.ok(notificationReceipts.has(id));
-      return {notification_id:id,recipient_receipt:notificationReceipts.get(id)};
+      const source={notification_id:id,recipient_receipt:notificationReceipts.get(id)};
+      const read=await tool('get_pending_notifications',source);
+      assert.deepEqual(read.notifications.map((n:{notification_id:string})=>n.notification_id),[id]);
+      return source;
     }
     return {availability,phone,tool,notification,async stop(){await close(gateway);await close(relay);places.close();}};
   };

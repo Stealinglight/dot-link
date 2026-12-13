@@ -1,25 +1,23 @@
 import Foundation
 
 struct NotificationReception {
-    let subscribed: Bool?
-    let state: String?
-    let expired: Bool
-    let activation: String?
+    enum State: String {
+        case conversation, unavailable, stopped, off
+        case storageUnavailable = "storage_unavailable"
+        case recipientMismatch = "recipient_mismatch"
+    }
+    let state: State
     private(set) var conversation: String?
     let latestDecision: String?
     let upgradeUnconfirmed: Bool
     let recipientChanged: Bool
 
     init?(_ response: [String: Any]) {
-        subscribed = response["notificationSubscribed"] as? Bool
-        state = response["notificationReception"] as? String
-        guard subscribed != nil || state == "conversation" || state == "unavailable" ||
-                state == "storage_unavailable" || state == "recipient_mismatch" || state == "stopped" || state == "off" else { return nil }
-        expired = response["notificationSubscriptionExpired"] as? Bool == true
-        activation = response["notificationActivation"] as? String
-        conversation = response["notificationConversation"] as? String
-        latestDecision = response["notificationLatestDecision"] as? String
-        upgradeUnconfirmed = state == "conversation" && response["notificationUpgradeUnconfirmed"] as? Bool == true
+        guard let raw = response["notificationReception"] as? String, let state = State(rawValue: raw) else { return nil }
+        self.state = state
+        conversation = state == .conversation ? response["notificationConversation"] as? String : nil
+        latestDecision = conversation == "confirmed" ? response["notificationLatestDecision"] as? String : nil
+        upgradeUnconfirmed = state == .conversation && response["notificationUpgradeUnconfirmed"] as? Bool == true
         recipientChanged = response["notificationRecipientChanged"] as? Bool == true
     }
 
@@ -32,7 +30,7 @@ struct NotificationReception {
 // Use a single state for the menu, the settings summary and its guidance.
 enum NotificationStatus: String, CaseIterable {
     case paused, migration, sharingOff, permission, waitingForObserver, onHold
-    case checking, preparing, waitingForDot, expired, expiredWaiting, expiredFailed, failed, stopped, ready
+    case checking, stopped
     case recipientMismatch, recipientUnverified, conversationUnavailable, waitingForNotification, latestUnconfirmed, latestConfirmed
     case upgradeWaiting, upgradeUnconfirmed
 
@@ -46,33 +44,25 @@ enum NotificationStatus: String, CaseIterable {
         if paused { return .paused }
         if !trusted { return .permission }
         if !observing { return .waitingForObserver }
-        if !ledgerHealthy || reception?.state == "storage_unavailable" { return .onHold }
+        if !ledgerHealthy { return .onHold }
         guard let reception else { return .checking }
-        if reception.state == "stopped" { return .stopped }
-        if reception.state == "off" { return .checking }
-        // Missing upgrade evidence does not mean the user changed Dot.
-        if reception.state == "recipient_mismatch" {
+        switch reception.state {
+        case .storageUnavailable: return .onHold
+        case .stopped: return .stopped
+        case .off: return .checking
+        case .recipientMismatch:
+            // Missing upgrade evidence does not mean the user changed Dot.
             return reception.recipientChanged ? .recipientMismatch : .recipientUnverified
+        case .unavailable: return .conversationUnavailable
+        case .conversation: break
         }
-        // The legacy subscription can remain active or expire independently.
-        if reception.state == "unavailable" { return .conversationUnavailable }
         switch reception.conversation {
         case "unavailable": return .conversationUnavailable
         case "available": return reception.upgradeUnconfirmed ? .upgradeWaiting : .waitingForNotification
         case "unconfirmed": return reception.upgradeUnconfirmed ? .upgradeUnconfirmed : .latestUnconfirmed
         case "confirmed": return .latestConfirmed
-        default: if reception.state == "conversation" { return .checking }
+        default: return .checking
         }
-        if reception.state == "needs_attention" || reception.activation == "failed" {
-            return reception.expired ? .expiredFailed : .failed
-        }
-        if reception.expired {
-            return reception.activation == "pending" || reception.activation == "accepted" ? .expiredWaiting : .expired
-        }
-        // Older relays report only the subscription flag.
-        if reception.subscribed == true && (reception.state == nil || reception.state == "ready") { return .ready }
-        if reception.activation == "accepted" { return .waitingForDot }
-        return .preparing
     }
 }
 
@@ -150,7 +140,6 @@ final class NotificationForwarder {
     }
     private(set) var extractionEvents: [ExtractionEvent] = []
     private(set) var reception: NotificationReception?
-    var subscriptionReady: Bool? { reception?.subscribed }
     var statusAvailable: Bool { reception != nil }
     init(runtime: URL, session: URLSession = .shared, retryDelay: Double = 5, sharingNow: @escaping () -> Double = { Date().timeIntervalSince1970 }, allowed: @escaping () -> Bool, changed: @escaping () -> Void) {
         self.session = session; self.retryDelay = retryDelay; self.sharingNow = sharingNow

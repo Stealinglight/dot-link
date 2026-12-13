@@ -6,7 +6,7 @@ import { verifyWebhook } from './webhook-verifier.ts';
 
 const secret = () => 'whsec_' + randomBytes(32).toString('base64');
 const destination = {id: 'sub_test', url: 'https://callback.example.test/events', secret: secret()};
-const event = {name: 'notification.created', data: {notification_id: 'test'}};
+const event = {name: 'utterance.created', data: {utterance_id: 'test'}};
 
 test('a rotating webhook sends one payload with current and previous signatures over the same bytes', async () => {
   const previous = secret();

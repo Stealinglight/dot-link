@@ -21,7 +21,7 @@ async function api(path, token, body) {
   return r.json();
 }
 const state = await api('/api/status', deviceKey);
-if (state.notificationReception !== 'conversation' && !state.notificationSubscribed) {
+if (state.notificationReception !== 'conversation') {
   throw new Error('Notification reception unavailable; nothing sent');
 }
 const hash = createHash('sha256').update(`dot-notification-probe:${probeId}`).digest('hex');

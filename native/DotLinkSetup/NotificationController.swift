@@ -14,12 +14,7 @@ extension NotificationStatus {
         case .waitingForObserver: return "mac.notification_reconnecting"
         case .onHold: return "mac.check_the_notification_ledger_notification_sharing_is_on_hold"
         case .checking: return "mac.notification_reception_checking"
-        case .preparing: return "mac.connect_dot_to_notification_events"
-        case .waitingForDot: return "mac.notification_reception_waiting"
-        case .expired, .expiredWaiting, .expiredFailed: return "mac.notification_reception_expired"
-        case .failed: return "mac.notification_reception_failed"
         case .stopped: return "mac.notification_reception_stopped"
-        case .ready: return "mac.notification_reception_ready"
         case .recipientMismatch, .recipientUnverified: return "mac.notification_recipient_mismatch"
         case .conversationUnavailable: return "mac.notification_conversation_unavailable"
         case .upgradeWaiting, .upgradeUnconfirmed: return "mac.notification_upgrade_unconfirmed"
@@ -47,8 +42,6 @@ extension NotificationStatus {
         case .permission: return "mac.notification_access_help"
         case .recipientMismatch, .recipientUnverified: return "mac.notification_recipient_mismatch_help"
         case .upgradeWaiting, .upgradeUnconfirmed: return "mac.notification_upgrade_help"
-        case .expiredWaiting: return "mac.notification_renewal_waiting"
-        case .expiredFailed, .failed: return "mac.notification_observing_only"
         default: return nil
         }
     }
@@ -56,11 +49,11 @@ extension NotificationStatus {
     var indicator: DotStatus {
         switch self {
         case .sharingOff, .paused, .stopped: return .paused
-        case .migration, .permission, .onHold, .expired, .expiredFailed, .failed, .recipientMismatch, .recipientUnverified: return .attention
-        case .waitingForObserver, .checking, .preparing, .waitingForDot, .expiredWaiting: return .checking
+        case .migration, .permission, .onHold, .recipientMismatch, .recipientUnverified: return .attention
+        case .waitingForObserver, .checking: return .checking
         case .conversationUnavailable, .waitingForNotification, .latestUnconfirmed: return .checking
         case .upgradeWaiting, .upgradeUnconfirmed: return .attention
-        case .ready, .latestConfirmed: return .ready
+        case .latestConfirmed: return .ready
         }
     }
 }
@@ -448,7 +441,6 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             let lineDeliveries: [NotificationDeliveryLedger.Entry]
             let lineLedgerHealthy: Bool
             let notificationStatus: String
-            let notificationSubscriptionReady: Bool?
             let notificationStatusAvailable: Bool
         }
         let record = Diagnostic(version: 3, pid: ProcessInfo.processInfo.processIdentifier,
@@ -461,7 +453,7 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             lineExtractions: lineDelivery.extractionEvents,
             lineDeliveries: Array(lineDelivery.ledger.entries.suffix(100)), lineLedgerHealthy: lineDelivery.ledger.healthy,
             notificationStatus: (status ?? notificationStatus).rawValue,
-            notificationSubscriptionReady: lineDelivery.subscriptionReady, notificationStatusAvailable: lineDelivery.statusAvailable)
+            notificationStatusAvailable: lineDelivery.statusAvailable)
         do {
             let data = try JSONEncoder().encode(record)
             try data.write(to: diagnosticURL, options: [.atomic])

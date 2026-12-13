@@ -159,9 +159,7 @@ export class HealthContext {
           } finally { release?.(); }
         };
       });
-      // Only a renewal of the same active subscription can inherit a missed hint.
-      if(next.subscription!==this.state.subscription && (!next.subscription || this.active()?.id!==next.subscription.id))
-        this.pendingCategories=[];
+      this.retainPendingHint(next);
       this.state=next;
       if (!previous) this.archive.restore(this.key,next,this.vault.fingerprint!);
     }
@@ -170,9 +168,20 @@ export class HealthContext {
   private advanceRevision() {
     this.revision=nextRevision();this.reads.clear();this.decisions.clear();this.updateDecision=undefined;
   }
-  private invalidate() {this.historyPages.clear();this.generation++;this.epoch=randomUUID();this.advanceRevision();this.abort?.abort();clearTimeout(this.eventTimer);this.lastEvent=undefined;this.pendingCategories=[];this.changes.emit();}
+  // A profile refresh invalidates reads without ending the existing sharing
+  // choice. Never carry category names across an owner or subscription gap.
+  private retainPendingHint(next?:State) {
+    const active=this.active();
+    if(!active || !next?.enabled || next.owner!==this.state.owner || next.subscription?.id!==active.id)
+      this.pendingCategories=[];
+  }
+  private invalidate(continuing?:State) {
+    this.historyPages.clear();this.generation++;this.epoch=randomUUID();this.advanceRevision();this.abort?.abort();
+    clearTimeout(this.eventTimer);this.lastEvent=undefined;this.retainPendingHint(continuing);this.changes.emit();
+  }
   private usable() {const s=this.state;return !this.closed&&this.healthy&&s.enabled&&!s.disconnectPending&&!!s.owner&&this.options.ownerAuthorized(s.owner)&&!!s.connection?.accessToken&&!!s.connection.expiresAt&&s.connection.expiresAt>this.now()&&this.archive.liveSnapshotCurrent();}
   private maintain() {
+    if(this.pendingCategories.length)this.retainPendingHint(this.state);
     if(!this.healthy||!this.key||!this.archive.liveSnapshotCurrent())return;
     for(const [id,read] of this.reads)if(read.expires<=this.now()){this.reads.delete(id);this.decisions.delete(id);}
     if(this.state.owner&&this.options.ownerRevoked(this.state.owner)) {this.save({...this.state,owner:undefined,enabled:false,observations:[],profile:undefined,profileDeleted:true,deletedBefore:this.now()});this.invalidate();return;}
@@ -216,11 +225,11 @@ export class HealthContext {
     await this.ready;
     const input=z.object({protocol:z.literal(1),epoch:z.string().uuid(),action:z.enum(['enable','disable','delete','refresh'])}).strict().parse(raw);
     this.maintain();if(!this.healthy||!this.key||!this.options.ownerAuthorized(owner)||input.epoch!==this.epoch||(this.state.owner&&this.state.owner!==owner))throw rejected();
-    if(input.action==='refresh') {if(!this.usable()||this.busy)throw rejected();this.invalidate();void this.acquire(true);return this.status(owner);}
+    if(input.action==='refresh') {if(!this.usable()||this.busy)throw rejected();this.invalidate(this.state);void this.acquire(true);return this.status(owner);}
     if(input.action==='enable'&&(!this.state.connection?.accessToken||this.state.disconnectPending||!this.state.connection.expiresAt||this.state.connection.expiresAt<=this.now()))throw new ToolRejection('health_reconnect_required','Connect Polar in Mac Healthcare settings.');
     const next={...this.state,owner,enabled:input.action==='enable',activationStopped:false};
     if(input.action==='delete'){next.observations=[];next.profile=undefined;next.profileDeleted=true;next.deletedBefore=this.now();}
-    this.invalidate();this.save(next);this.fault='';this.changes.emit();
+    this.invalidate(next);this.save(next);this.fault='';this.changes.emit();
     if(input.action==='delete')this.archive.reset();
     if(next.enabled){this.nextPoll=0;void this.tick();}return this.status(owner);
   }

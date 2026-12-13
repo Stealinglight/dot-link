@@ -479,10 +479,12 @@ An acquisition event carries an opaque `update_id` and `changed_categories`
 for retained records added or revised in that poll. If delivery fails, the
 next event on the same active subscription includes the unacknowledged
 categories, even if the subscription renews before the next poll. The relay
-keeps only the names in memory and clears them on acknowledgement or when
-sharing or reception stops. Retrieval time alone does not count. An empty
-list means no new or revised observation. An ordinary subscription snapshot
-or older relay can omit the list. The hint contains no measurements
+keeps only the names in memory across profile refreshes and clears them on
+acknowledgement or when sharing or reception stops. Retrieval time alone does
+not count. An empty list means no new or revised observation. An ordinary
+subscription snapshot or older relay can omit the list. In that case the
+changes are unknown. A subscription lapse can hide updates, so choose any
+useful checks from the conversation. The hint contains no measurements
 and says nothing about when a change happened or whether it matters.
 
 If the conversation already settles an update, for example during an agreed

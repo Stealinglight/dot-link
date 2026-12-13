@@ -157,20 +157,20 @@ test('Polar acquisition hints target changed categories without exposing measure
  assert.equal(f.sent(),0);
 });
 
-test('unacknowledged Polar categories follow the next poll or renewal only until delivery or stop',async t=>{
+async function missedPolarUpdate(t:TestContext,ttlMs=86400_000) {
  t.mock.timers.enable({apis:['setTimeout']});
  const events:{update_id:string;changed_categories?:string[]}[]=[];
- let status:number|Promise<number>=204;
+ const callback={status:204 as number|Promise<number>};
  const sender=new WebhookSender(async(_url,raw)=>{
   const event=JSON.parse(raw);
   if(event.type==='verification')return {status:200,body:JSON.stringify({challenge:event.challenge})};
   events.push(event.data);
-  return {status:await status,body:''};
+  return {status:await callback.status,body:''};
  });
  const f=await fixture(t,true,false,false,undefined,'owner',sender);
  const delivery={mode:'webhook',url:'https://example.com/changes'};
  const subscription={name:'health.updated',arguments:{session_id:'personal-g2'}};
- const subscribe=()=>f.h.subscribe({...subscription,ttlMs:86400_000,delivery:{...delivery,secret:'whsec_'+Buffer.alloc(32,1).toString('base64')}});
+ const subscribe=()=>f.h.subscribe({...subscription,ttlMs,delivery:{...delivery,secret:'whsec_'+Buffer.alloc(32,1).toString('base64')}});
  const poll=async(observations:typeof f.observations)=>{
   f.collect(async()=>({observations,profile:f.profile}));
   f.advance(30*60_000);
@@ -180,43 +180,71 @@ test('unacknowledged Polar categories follow the next poll or renewal only until
  const activity=(steps:number)=>normalize('activity',[{start_time:'2026-11-14T00:00:00Z',steps}],NOW);
  const recovery=(rate:number)=>normalize('recovery',{recharges:[{date:'2026-11-14',heart_rate_avg:rate}]},NOW);
  await subscribe();
- status=503;
+ callback.status=503;
  await poll(recovery(62));
  for(const delay of [4000,8000]){t.mock.timers.tick(delay);await settle();}
  assert.deepEqual(events.slice(1).map(e=>e.changed_categories),[['recovery'],['recovery'],['recovery']]);
  assert.equal(new Set(events.slice(1).map(e=>e.update_id)).size,1);
+ callback.status=202;
+ return {f,events,callback,subscribe,poll,activity,recovery,unsubscribe:()=>f.h.unsubscribe({...subscription,delivery})};
+}
+
+test('unacknowledged Polar categories follow the next poll or renewal only until delivery or stop',async t=>{
+ const {events,callback,subscribe,poll,activity,recovery,unsubscribe}=await missedPolarUpdate(t);
  const missed=events.at(-1)!;
- status=202;
  await subscribe(); // Renew before the next poll. Reuse the original decision ID.
  await settle();
+ assert.equal(events.length,5);
  assert.deepEqual(events.at(-1),missed);
  await subscribe();
  assert.equal('changed_categories' in events.at(-1)!,false);
  await poll(activity(1200));
  assert.deepEqual(events.at(-1)!.changed_categories,['activity']);
- status=400;
+ callback.status=400;
  await poll(recovery(64));
- status=202;
+ callback.status=202;
  await poll(activity(1250));
  assert.deepEqual(events.at(-1)!.changed_categories,['activity','recovery']);
  await poll(activity(1300));
  assert.deepEqual(events.at(-1)!.changed_categories,['activity']);
  let acknowledge!: (status:number)=>void;
- status=new Promise<number>(resolve=>{acknowledge=resolve;});
+ callback.status=new Promise<number>(resolve=>{acknowledge=resolve;});
  await poll(recovery(63));
- status=400;
+ callback.status=400;
  await poll(activity(1350));
  acknowledge(200); // This late response belongs to the earlier event.
  await settle();
  await poll(activity(1375));
  assert.deepEqual(events.at(-1)!.changed_categories,['activity','recovery']);
- await f.h.unsubscribe({...subscription,delivery});
- status=204;
+ await unsubscribe();
+ callback.status=204;
  await subscribe();
  assert.equal('changed_categories' in events.at(-1)!,false);
  await poll(activity(1400));
  assert.deepEqual(events.at(-1)!.changed_categories,['activity']);
 });
+
+for(const transition of ['refresh','expire','disable','delete'] as const) {
+ test(`missed Polar hint during ${transition} stays within continuous sharing and reception`,async t=>{
+  const {f,events,subscribe,poll,activity}=await missedPolarUpdate(t,transition==='expire'?3600_000:86400_000);
+  if(transition==='expire'){
+   await poll(activity(900));
+   assert.equal(events.length,4);
+   await subscribe();
+   assert.equal(events.length,5);
+   assert.equal('changed_categories' in events.at(-1)!,false);
+   assert.match(healthEvent.description,/Without the hint, .*unknown/);
+  }else{
+   await f.control(transition);await settle();
+   if(transition!=='refresh'){
+    f.collect(async()=>({observations:[],profile:f.profile}));
+    await f.control('enable');await settle();
+   }
+  }
+  await poll(normalize('activity',[{start_time:'2026-11-14T12:45:00Z',steps:1300}],NOW+60*60_000));
+  assert.deepEqual(events.at(-1)!.changed_categories,transition==='refresh'?['activity','recovery']:['activity']);
+ });
+}
 
 test('health decisions follow bounded read retention without losing active retry identity',async t=>{
  const f=await fixture(t,true);let first='',last='';

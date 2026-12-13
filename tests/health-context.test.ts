@@ -20,7 +20,7 @@ import {rpc} from '../server/http.ts';
 import {SharingActivation} from '../server/sharing-activation.ts';
 const NOW=Date.parse('2026-11-14T12:00:00Z');
 const settle=()=>new Promise(r=>setImmediate(r));
-async function fixture(t:TestContext,enabled=false,activity=false,heartRate=false,phoneTime?:HealthOptions['phoneTime'],healthOwner='owner') {
+async function fixture(t:TestContext,enabled=false,activity=false,heartRate=false,phoneTime?:HealthOptions['phoneTime'],healthOwner='owner',sender=new WebhookSender(async()=>({status:204,body:''}))) {
   const dir=mkdtempSync(join(tmpdir(),'health-context-')),path=join(dir,'state.enc'),key=randomBytes(32);let now=NOW,authorized=true;
   const profile=normalizeProfile({height:171,weight:72,birthday:'1992-03-04'},now);
   const observations=normalize('recovery',{recharges:[{date:'2026-11-14',heart_rate_avg:61,breathing_rate_avg:14}]},now);
@@ -30,7 +30,7 @@ async function fixture(t:TestContext,enabled=false,activity=false,heartRate=fals
   let collect=async()=>({observations,profile});let sent=0,profileCalls=0;const texts:string[]=[];
   const api=new PolarAPI();api.collect=async()=>collect();api.profile=async()=>{profileCalls++;return profile;};api.disconnect=async()=>{};
   const h=new HealthContext(path,{phoneTime,key:async()=>Buffer.from(key),now:()=>now,ownerAuthorized:o=>authorized&&o===healthOwner,ownerRevoked:()=>!authorized,
-    announce:async(message,guard)=>{await settle();if(!guard())throw new Error('revoked');sent++;texts.push(message.text);return {stored:true};},api,hosts:['example.com'],sender:new WebhookSender(async()=>({status:204,body:''}))});
+    announce:async(message,guard)=>{await settle();if(!guard())throw new Error('revoked');sent++;texts.push(message.text);return {stored:true};},api,hosts:['example.com'],sender});
   t.after(()=>{h.close();rmSync(dir,{recursive:true,force:true});});await h.setup({action:'status'});
   return {h,path,key,profile,observations,texts,sent:()=>sent,profileCalls:()=>profileCalls,advance:(ms:number)=>{now+=ms;},revoke:()=>{authorized=false;},collect:(f:typeof collect)=>{collect=f;},control:(action:string)=>h.control({protocol:1,epoch:h.status(healthOwner).healthEpoch,action},healthOwner)};
 }
@@ -100,12 +100,151 @@ test('health events and activation direct combined evidence through the combined
   assert.ok(text.includes(healthCheckIn));
  }
  assert.ok(healthEvent.description.includes(healthUpdateRead));
- assert.deepEqual(Object.keys(healthEvent.payloadSchema.properties).sort(),['session_id','update_id']);
+ assert.deepEqual(Object.keys(healthEvent.payloadSchema.properties).sort(),['changed_categories','session_id','update_id']);
+ assert.deepEqual(healthEvent.payloadSchema.required,['session_id','update_id']);
  for(const text of [healthEvent.description,pending[0].text]) {
-  assert.match(text,/respond_to_context when other sources contribute/);
-  assert.match(text,/respond_to_health only for health-only/);
+  assert.match(text,/changed_categories/);
+  assert.match(text,/finish without reading data or calling a response tool/);
+  assert.match(text,/After a read.*respond_to_context.*activity_id equal to update_id.*silent/);
  }
 });
+
+test('Polar acquisition hints target changed categories without exposing measurements or mistaking retrieval for a change', async t=>{
+ const events: {session_id:string;update_id:string;changed_categories?:string[]}[]=[];
+ const sender=new WebhookSender(async(_url,raw)=>{
+  const event=JSON.parse(raw);
+  if(event.type==='verification')return {status:200,body:JSON.stringify({challenge:event.challenge})};
+  assert.equal(event.name,'health.updated');
+  events.push(event.data);
+  return {status:202,body:'{}'};
+ });
+ const f=await fixture(t,true,true,false,undefined,'owner',sender);
+ const subscription={name:'health.updated',arguments:{session_id:'personal-g2'},ttlMs:3600_000,
+  delivery:{mode:'webhook',url:'https://example.com/changes',secret:'whsec_'+Buffer.alloc(32,1).toString('base64')}};
+ await f.h.subscribe(subscription);
+ const snapshot=events[0];
+ assert.deepEqual(snapshot,{session_id:'personal-g2',update_id:snapshot.update_id});
+ const poll=async()=>{
+  f.advance(30*60_000);
+  await (f.h as unknown as {tick():Promise<void>}).tick();
+  await settle();
+ };
+ const later=new Date(NOW+30*60_000).toISOString();
+ const same=f.observations.map(row=>({...row,retrieved_at:later}));
+ f.collect(async()=>({observations:same,profile:{...f.profile,retrieved_at:later}}));
+ await poll();
+ assert.equal(events.length,1);
+ const revised=normalize('activity',[{start_time:'2026-11-14T00:00:00+00:00',steps:1200}],NOW);
+ const extra=normalize('exercise',[{start_time:'2026-11-14T10:00:00Z',sport:'SWIMMING'}],NOW);
+ f.collect(async()=>({observations:[...same,...extra,...revised],profile:f.profile}));
+ await f.h.subscribe(subscription);
+ await poll();
+ assert.deepEqual(events.at(-1),{session_id:'personal-g2',update_id:events.at(-1)!.update_id,changed_categories:['activity','exercise']});
+ assert.notEqual(events.at(-1)!.update_id,snapshot.update_id);
+ const result=f.h.read({categories:['exercise']});
+ assert.ok('observations' in result);
+ assert.deepEqual(result.observations,extra);
+ await f.h.subscribe(subscription);
+ assert.equal('changed_categories' in events.at(-1)!,false);
+ const before=events.length;
+ f.collect(async()=>({observations:[],profile:{...f.profile,height_cm:180}}));
+ await poll();
+ assert.equal(events.length,before+1);
+ assert.deepEqual(events.at(-1)!.changed_categories,[]);
+ await f.control('disable');
+ await poll();
+ assert.equal(events.length,before+1);
+ assert.equal(f.sent(),0);
+});
+
+async function missedPolarUpdate(t:TestContext,ttlMs=86400_000) {
+ t.mock.timers.enable({apis:['setTimeout']});
+ const events:{update_id:string;changed_categories?:string[]}[]=[];
+ const callback={status:204 as number|Promise<number>};
+ const sender=new WebhookSender(async(_url,raw)=>{
+  const event=JSON.parse(raw);
+  if(event.type==='verification')return {status:200,body:JSON.stringify({challenge:event.challenge})};
+  events.push(event.data);
+  return {status:await callback.status,body:''};
+ });
+ const f=await fixture(t,true,false,false,undefined,'owner',sender);
+ const delivery={mode:'webhook',url:'https://example.com/changes'};
+ const subscription={name:'health.updated',arguments:{session_id:'personal-g2'}};
+ const subscribe=()=>f.h.subscribe({...subscription,ttlMs,delivery:{...delivery,secret:'whsec_'+Buffer.alloc(32,1).toString('base64')}});
+ const poll=async(observations:typeof f.observations)=>{
+  f.collect(async()=>({observations,profile:f.profile}));
+  f.advance(30*60_000);
+  await (f.h as unknown as {tick():Promise<void>}).tick();
+  await settle();
+ };
+ const activity=(steps:number)=>normalize('activity',[{start_time:'2026-11-14T00:00:00Z',steps}],NOW);
+ const recovery=(rate:number)=>normalize('recovery',{recharges:[{date:'2026-11-14',heart_rate_avg:rate}]},NOW);
+ await subscribe();
+ callback.status=503;
+ await poll(recovery(62));
+ for(const delay of [4000,8000]){t.mock.timers.tick(delay);await settle();}
+ assert.deepEqual(events.slice(1).map(e=>e.changed_categories),[['recovery'],['recovery'],['recovery']]);
+ assert.equal(new Set(events.slice(1).map(e=>e.update_id)).size,1);
+ callback.status=202;
+ return {f,events,callback,subscribe,poll,activity,recovery,unsubscribe:()=>f.h.unsubscribe({...subscription,delivery})};
+}
+
+test('unacknowledged Polar categories follow the next poll or renewal only until delivery or stop',async t=>{
+ const {events,callback,subscribe,poll,activity,recovery,unsubscribe}=await missedPolarUpdate(t);
+ const missed=events.at(-1)!;
+ await subscribe(); // Renew before the next poll. Reuse the original decision ID.
+ await settle();
+ assert.equal(events.length,5);
+ assert.deepEqual(events.at(-1),missed);
+ await subscribe();
+ assert.equal('changed_categories' in events.at(-1)!,false);
+ await poll(activity(1200));
+ assert.deepEqual(events.at(-1)!.changed_categories,['activity']);
+ callback.status=400;
+ await poll(recovery(64));
+ callback.status=202;
+ await poll(activity(1250));
+ assert.deepEqual(events.at(-1)!.changed_categories,['activity','recovery']);
+ await poll(activity(1300));
+ assert.deepEqual(events.at(-1)!.changed_categories,['activity']);
+ let acknowledge!: (status:number)=>void;
+ callback.status=new Promise<number>(resolve=>{acknowledge=resolve;});
+ await poll(recovery(63));
+ callback.status=400;
+ await poll(activity(1350));
+ acknowledge(200); // This late response belongs to the earlier event.
+ await settle();
+ await poll(activity(1375));
+ assert.deepEqual(events.at(-1)!.changed_categories,['activity','recovery']);
+ await unsubscribe();
+ callback.status=204;
+ await subscribe();
+ assert.equal('changed_categories' in events.at(-1)!,false);
+ await poll(activity(1400));
+ assert.deepEqual(events.at(-1)!.changed_categories,['activity']);
+});
+
+for(const transition of ['refresh','expire','disable','delete'] as const) {
+ test(`missed Polar hint during ${transition} stays within continuous sharing and reception`,async t=>{
+  const {f,events,subscribe,poll,activity}=await missedPolarUpdate(t,transition==='expire'?3600_000:86400_000);
+  if(transition==='expire'){
+   await poll(activity(900));
+   assert.equal(events.length,4);
+   await subscribe();
+   assert.equal(events.length,5);
+   assert.equal('changed_categories' in events.at(-1)!,false);
+   assert.match(healthEvent.description,/Without the hint, .*unknown/);
+  }else{
+   await f.control(transition);await settle();
+   if(transition!=='refresh'){
+    f.collect(async()=>({observations:[],profile:f.profile}));
+    await f.control('enable');await settle();
+   }
+  }
+  await poll(normalize('activity',[{start_time:'2026-11-14T12:45:00Z',steps:1300}],NOW+60*60_000));
+  assert.deepEqual(events.at(-1)!.changed_categories,transition==='refresh'?['activity','recovery']:['activity']);
+ });
+}
 
 test('health decisions follow bounded read retention without losing active retry identity',async t=>{
  const f=await fixture(t,true);let first='',last='';

@@ -61,6 +61,14 @@ export const contextResponseTool = {
 const invalid = () => new ToolRejection('invalid_arguments', 'Supply at least one used context receipt. Announce requires text; silent omits text and utterance_id. Current weather and mobility also require their context_id.');
 const unavailable = (source: string) => new ToolRejection(`${source}_unavailable`, `The ${source} response guard is unavailable. Refresh tools/list and reconsider with available context.`);
 const changed = () => new ToolRejection('context_access_changed', 'Used context changed. Re-read permitted evidence and reconsider.');
+const activityRequired = () => new ToolRejection('activity_id_required', 'Supply the original event or activity occurrence for this unprompted decision. Keep it across retries and fresh reads.');
+export const healthUpdatePrefix = 'health_';
+function isHealthUpdate(id?: string) {
+  return id?.startsWith(healthUpdatePrefix) && z.uuid().safeParse(id.slice(healthUpdatePrefix.length)).success;
+}
+export function activityMessageId(owner: string, activityId: string) {
+  return uuidFor(['dot-link:activity:v1', owner, activityId]);
+}
 
 // Registration callbacks may inspect private source state. A missing receipt or
 // a source failure has the same public result, including during later recall.
@@ -93,8 +101,10 @@ export class ContextResponder {
     if (!p.context_id && !p.health_read_ids && !p.history_context_ids && !p.weather_read_ids && !p.mobility_read_ids && !p.archive_read_ids && !p.switchbot_read_ids && !p.factor_read_ids) throw invalid();
     if (p.disposition === 'silent' ? p.text !== undefined || p.utterance_id !== undefined : p.text === undefined) throw invalid();
     if (p.activity_id && p.utterance_id) throw invalid();
+    if (isHealthUpdate(p.activity_id) && !p.health_read_ids)
+      throw new ToolRejection('invalid_arguments', 'A Polar update requires its contributing health receipts. Never change the activity ID to bypass this guard.');
     if (!p.utterance_id && !p.context_id && !p.activity_id && p.disposition === 'announce' && (p.history_context_ids || p.archive_read_ids || p.factor_read_ids))
-      throw new ToolRejection('activity_id_required', 'Supply the original event or activity occurrence for this unprompted decision. Keep it across retries and fresh reads.');
+      throw activityRequired();
     // Always acquire location before health; individual routes acquire only their own lock.
     const commit = () => p.health_read_ids && sources.health
       ? sources.health.withResponseLock(() => this.commit(p, sources)) : this.commit(p, sources);
@@ -187,11 +197,17 @@ export class ContextResponder {
     const receiptKey = responseId({...p, weather_read_ids: [...weatherDecisions].sort()});
     const owner = owners[0]?.();
     if (p.activity_id && !owner) throw new ToolRejection('context_access_changed', 'The activity no longer has an authorized source owner.');
-    const activityKey = p.activity_id ? uuidFor(['dot-link:activity:v1', owner, p.activity_id]) : undefined;
-    const decisionKey = activityKey ?? receiptKey;
-    const message_id = activityKey ?? location?.decisionId ?? receiptKey;
     const signature = createHash('sha256').update(JSON.stringify([p.disposition, p.text ?? null])).digest('hex');
     const healthSignature = JSON.stringify(['combined', receiptKey, signature]);
+    // All Polar reads contribute one owner check. A second source makes the
+    // trigger ambiguous, even with a location receipt or a silent decision.
+    if (!p.utterance_id && p.health_read_ids && !p.activity_id && owners.length > 1) throw activityRequired();
+    const checkIn = !p.utterance_id && p.health_read_ids && (!p.activity_id || isHealthUpdate(p.activity_id))
+      ? sources.health!.checkInDecision(p.health_read_ids[0], healthSignature, p.disposition, p.activity_id) : undefined;
+    if (checkIn) guards.push(checkIn.guard);
+    const activityKey = checkIn?.messageId ?? (p.activity_id ? activityMessageId(owner!, p.activity_id) : undefined);
+    const decisionKey = activityKey ?? receiptKey;
+    const message_id = activityKey ?? location?.decisionId ?? receiptKey;
     for (const read of healthDecisions) if (read.previous && read.previous.signature !== healthSignature)
       throw new ToolRejection('context_decision_conflict', 'This health read already has a different decision. Retry the original route and receipts, or read fresh evidence for a new question.');
     if (location?.previous) {
@@ -210,6 +226,7 @@ export class ContextResponder {
     const result = p.disposition === 'silent' ? {disposition: 'silent', stored_for_g2: false} :
       await this.send({message_id, text: p.text!, ...(p.utterance_id ? {utterance_id: p.utterance_id} : {})}, allowed, location?.location,
         () => recallGuards.every(check => check()), owner, 'context:' + receiptKey);
+    checkIn?.complete();
     this.decisions.set(decisionKey, {receiptKey, signature, result});
     while (this.decisions.size > 1000) this.decisions.delete(this.decisions.keys().next().value!);
     location?.complete(location.decisionId, {...p, receiptKey}, result);

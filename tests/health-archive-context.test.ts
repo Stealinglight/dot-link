@@ -1,6 +1,6 @@
 import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {mkdtempSync,rmSync,readdirSync,existsSync,copyFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -173,13 +173,13 @@ test('period changes fence pending ingestion and delivery; disconnect retires bo
   f.advance(8*DAY);
   const read=f.read();
   assert.deepEqual(read.entries.map(e=>e.id),[long.id]);
-  await f.h.respond({read_id:read.read_id,disposition:'announce',text:'Based on Polar, this walk was recorded.'});
+  await f.h.respond({read_id:read.read_id,utterance_id:randomUUID(),disposition:'announce',text:'Based on Polar, this walk was recorded.'});
   assert.equal(f.deliveries(),1);
   let resume!:()=>void;
   f.delivering(()=>new Promise(r=>{resume=r;}));
   const pending=f.h.respond({read_id:f.read().read_id,disposition:'announce',text:'Polar recorded a walk.'});
   const stopped=assert.rejects(pending);
-  await pause(); await f.h.setup({action:'disconnect'}); resume();await stopped;
+  await pause(); assert.ok(resume); await f.h.setup({action:'disconnect'}); resume();await stopped;
   assert.equal(f.deliveries(),1);
   assert.equal(f.h.historyOwner(),undefined);
   assert.ok(!readdirSync(f.path+'.history').some(n=>n.endsWith('.sqlite')));

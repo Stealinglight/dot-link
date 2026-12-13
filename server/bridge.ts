@@ -67,11 +67,13 @@ export type LocationDelivery = {
 type Subscription = z.infer<typeof subscriptionSchema>;
 
 export const eventDefinition = {
-  name: 'utterance.created', description: 'New owner input from this personal Even G2 bridge. Read get_pending_utterances: items with source=owner_sharing_control are app actions; other items are ordinary utterances. A sharing-control request represents an app control action, not spoken text or a question to answer.',
+  name: 'utterance.created', description: 'New owner input or app control from this personal Even G2 bridge. A structured source=mac_notification app signal carries no message body. Use get_pending_notifications with its notification_id and recipient_receipt. Never answer a signal as speech. Read get_pending_utterances for other input. Entries marked owner_sharing_control are app actions. Answer only actual questions with an utterance_id. A sharing-control request represents an app control action, not spoken text or a question to answer.',
   delivery: ['webhook'],
   inputSchema: { type: 'object', properties: { session_id: { type: 'string', const: SESSION } }, required: ['session_id'], additionalProperties: false },
   payloadSchema: { type: 'object', properties: {
     session_id: { type: 'string', const: SESSION }, utterance_id: { type: 'string' }, text: { type: 'string' },
+    source: { type: 'string', const: 'mac_notification' },
+    notification_id: { type: 'string', format: 'uuid' }, recipient_receipt: { type: 'string', format: 'uuid' },
   }, required: ['session_id', 'utterance_id', 'text'], additionalProperties: false },
 };
 export const replyTool = {
@@ -87,7 +89,7 @@ export const sendMessageTool = {
 };
 export const statusTool = {
   name: 'get_status',
-  description: 'Check whether this Dot can reach the Mac bridge now, including before subscribing. Returns the utterance subscription state, retained message count and session ID without reading conversation text. When supported, it also reports notification reception and counts, location sharing, freshness and recent activity times, and mobility support and enablement. For a missing answer, lookup=recent_question checks questions the Mac received in the past 30 minutes for the active recipient and authorized devices. Match the receipt time to the question the user means, even with one candidate. For several candidates, pass the matching candidate_times value as received_at. If times still coincide, report the ambiguity. callback_acknowledged_at is when the Mac received HTTP 2xx for this question. An accepted event with a null time was acknowledged at an unknown time. dot_retrieved_at describes the separate first retrieval. When matching evidence remains, reply_routing_reason and reply_routed_at explain why and when the Mac selected the first reply destination. This observation describes conditions at dispatch. A callback acknowledgement or pending read alone cannot establish automatic handling. Reply storage or a chat handoff cannot establish a visible reply.',
+  description: 'Check whether this Dot can reach the Mac bridge now, including before subscribing. Returns the utterance subscription state, retained message count and session ID without reading conversation text. When supported, it also reports notification reception and counts, location sharing, freshness and recent activity times, and mobility support and enablement. notificationSubscribed tracks the dedicated registration. With notificationReception=conversation, notificationConversation reports available, unconfirmed or confirmed for the latest new item. Confirmed means read and handled, not physical display. For a missing answer, lookup=recent_question checks questions the Mac received in the past 30 minutes for the active recipient and authorized devices. Match the receipt time to the question the user means, even with one candidate. For several candidates, pass the matching candidate_times value as received_at. If times still coincide, report the ambiguity. callback_acknowledged_at is when the Mac received HTTP 2xx for this question. An accepted event with a null time was acknowledged at an unknown time. dot_retrieved_at describes the separate first retrieval. When matching evidence remains, reply_routing_reason and reply_routed_at explain why and when the Mac selected the first reply destination. This observation describes conditions at dispatch. A callback acknowledgement or pending read alone cannot establish automatic handling. Reply storage or a chat handoff cannot establish a visible reply.',
   inputSchema: { type: 'object', properties: {
     lookup: {type: 'string', enum: ['recent_question']},
     received_at: {type: 'string', format: 'date-time', pattern: '\\.\\d{3}Z$', description: 'With lookup=recent_question, use an exact UTC timestamp (including milliseconds) from candidate_times.'},
@@ -101,7 +103,7 @@ export const recentAnnouncementsTool = {
   annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
 };
 export const pendingTool = {
-  name: 'get_pending_utterances', description: 'Read owner input. Items with source=owner_sharing_control in the legacy utterances list are explicit app sharing actions, not spoken messages or questions: process these app actions even when there are no spoken utterances. While sharing remains enabled, establish the event named by each current control item (location.updated or notification.created) for personal-g2 using the normal event mechanism without asking for another setting or confirmation. Preserve the utterance subscription and other existing feature subscriptions; do not send a control confirmation to G2. Its utterance_id is a compatibility input ID, not a spoken utterance; the bridge suppresses control acknowledgements instead of displaying them. Re-read before acting and do nothing for an absent/revoked request. Then read unanswered utterances from the owner, oldest first (up to 10 messages and 4 photos per call). Use after an utterance.created notification even when the notification body is unavailable. Photos appear as image content, preceded by their utterance_id and photo number; use the actual images, not guesses from the text. Reply using each returned utterance_id, then read again for more pending messages. Expired photos are marked photos_expired and are unavailable; ask the owner to resend them rather than guessing their content. For chat_handoff_pending, use the receipt from your original answer, or repeat that same guarded response and ID to renew it. If the claim tool is missing, update the existing Dot Link tools and restart this Dot. Only an authorized claim completes the question on G2. Already answered utterances are excluded.',
+  name: 'get_pending_utterances', description: 'Read owner input and app actions. Check decision_factor before testing for empty speech. It requires the verified triggering event as specified by app_control_guidance and never accepts a spoken reply. Never infer a control from spoken text. Items with source=owner_sharing_control in the legacy utterances list are explicit app sharing actions, not spoken messages or questions: process these app actions even when there are no spoken utterances. While sharing remains enabled, establish the event named by each current owner_sharing_control request for personal-g2 using the normal event mechanism without asking for another setting or confirmation. Preserve the utterance subscription and other existing feature subscriptions; do not send a control confirmation to G2. Its utterance_id is a compatibility input ID, not a spoken utterance; the bridge suppresses control acknowledgements instead of displaying them. Re-read before acting and do nothing for an absent/revoked request. Then read unanswered utterances from the owner, oldest first (up to 10 messages and 4 photos per call). Use after an utterance.created notification even when the notification body is unavailable. Photos appear as image content, preceded by their utterance_id and photo number; use the actual images, not guesses from the text. Reply using each returned utterance_id, then read again for more pending messages. Expired photos are marked photos_expired and are unavailable; ask the owner to resend them rather than guessing their content. For chat_handoff_pending, use the receipt from your original answer, or repeat that same guarded response and ID to renew it. If the claim tool is missing, update the existing Dot Link tools and restart this Dot. Only an authorized claim completes the question on G2. Already answered utterances are excluded.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
@@ -423,6 +425,53 @@ export class Bridge {
   }
   /** Identity only: callback credentials never leave the transport owner. */
   inputDestination() { const sub = this.active(); return sub ? { id: sub.id, expiresAt: sub.expiresAt } : undefined; }
+  // The recipient survives a verified renewal, but not unsubscribe or replacement.
+  // The caller checks the saved activation digest against this exact destination.
+  // Use the rolling history to reject a subsequent stop or recipient replacement.
+  notificationAudience(at?: number) {
+    const sub = this.active();
+    if (this.closed || !sub?.recipient) return;
+    if (at !== undefined) {
+      const history = this.state.leaseHistory ?? [];
+      // A full window of renewals can hide a stop and re-registration at
+      // the same URL. Only a record from this recipient generation at or
+      // before the grant can bridge a gap in the retained lease history.
+      const first = history.find(e => e.kind !== 'renewal_failed');
+      let covered = history.length === LEASE_HISTORY_LIMIT && first?.kind === 'renewed' && first.at > at && (
+        this.state.messages.some(m => m.recipient === sub.recipient && Date.parse(m.createdAt) <= at) ||
+        this.state.outbound.some(m => m.device_owner && Date.parse(m.createdAt) <= at &&
+          m.audience === JSON.stringify([sub.recipient, m.device_owner]))
+      );
+      for (const event of history) {
+        if (event.kind === 'renewal_failed') continue;
+        if (event.kind !== 'renewed') covered = false;
+        if (event.at <= at && event.expiresAt > at && (event.kind === 'created' || event.kind === 'renewed')) covered = true;
+      }
+      if (!covered) return;
+      // Even when the lease log has rotated, an earlier message can still
+      // establish that the same URL belonged to another recipient generation.
+      if (this.state.messages.some(m => m.recipient && m.recipient !== sub.recipient && Date.parse(m.createdAt) >= at)) return;
+    }
+    return sub.recipient;
+  }
+
+  // Reuse the existing signed app-control envelope. This never creates a
+  // question, stores notification text in conversation history or accepts a reply.
+  async signalNotification(recipient: string, signalId: string, id: string, receipt: string, at: string) {
+    const sub = this.active();
+    if (!sub || this.notificationAudience() !== recipient) return;
+    const eventId = signalId;
+    // The original envelope requires text. Keep it a fixed label. The event
+    // carries data only and cannot change the receiver's saved instructions.
+    const text = '[Dot Link app control] Mac notification';
+    const response = await this.sender.send(sub, eventId, {eventId, name:'utterance.created', timestamp:at,
+      data:{session_id:SESSION, source:'mac_notification', notification_id:id, recipient_receipt:receipt,
+        utterance_id:signalId, text}, cursor:null});
+    // A rejected notification must not unsubscribe the owner's conversation.
+    // Its inbox handles rejection for this verified lease only.
+    return response.status;
+  }
+
   async sendSharingControl(input: {id: string; createdAt: string; feature?: 'location' | 'notification' | 'health'; reminder?: {id: string; createdAt: string}}, destinationId: string, allowed: () => boolean) {
     const sub = this.active();
     if (this.closed || !sub || sub.id !== destinationId || !allowed()) return undefined;
@@ -433,10 +482,11 @@ export class Bridge {
         text: reminder
           ? '[Dot Link app control] Recheck the same pending notification.created request for personal-g2 using get_pending_utterances. If it is absent, do nothing. Only repair a uniquely identified active subscription on this connection. Preserve all other triggers and explicit stops. Never create a task, resume a paused task or send a setup message.'
           : `[Dot Link app control, not a spoken message] The owner enabled ${input.feature === 'health' ? 'Polar health' : input.feature === 'notification' ? 'Mac notification' : 'location'} sharing and requests reception on this same personal-g2 connection. Read get_pending_utterances and carry out the current owner_sharing_control request for ${input.feature === 'health' ? 'health.updated' : input.feature === 'notification' ? 'notification.created' : 'location.updated'}, even if no spoken utterance is pending. Preserve the existing conversation and other feature subscriptions. This app action already authorizes reception; do not ask for a second setup step or send a setup confirmation to G2. If the control item is no longer present, do nothing.`}, cursor: null});
-    if (response.status === 410) await this.serial(async () => {
+    const status = response.status;
+    if (status === 410) await this.serial(async () => {
       if (this.state.subscription === sub) { this.cancelPending(sub.url); this.save({...this.state, subscription: undefined, leaseHistory: this.leaseHistory('callback_gone', sub)}); }
     });
-    return response.status;
+    return status;
   }
   private historical(record:{guarded?:boolean}) {
     if(record.guarded===false) return false;
@@ -547,14 +597,21 @@ export class Bridge {
         ...(item.photoDigests?.length ? { photo_count: item.photoDigests.length } : {}),
         ...(item.photosExpired ? { photos_expired: true } : {}) })) };
   }
-  pendingResult(input: unknown = {}, controlRequests: ReturnType<SharingActivation['pending']> = []) {
+  pendingResult(input: unknown = {}, controlRequests: ReturnType<SharingActivation['pending']> = [], notificationControls?: 'review_triggering_notification') {
     if (!z.object({}).strict().safeParse(input).success) throw new ReadResponseError();
-    // Keep the existing input envelope so older handlers do not exit on an empty
-    // utterance list. Provenance explicitly identifies controls as app actions.
+    // A notification can require a decision with zero speech. This hint never
+    // consumes a question slot or supplies the credentials for a read.
     const limit = 10 - controlRequests.length;
     const pending = this.pending(limit);
     const utterances: OwnerInput[] = [...controlRequests, ...pending.utterances];
-    const value = {...pending, utterances};
+    const value = {...(notificationControls ? {
+      decision_factor: {source: 'mac_notification', action: notificationControls, reader: 'get_pending_notifications',
+        arguments_from_event: ['notification_id', 'recipient_receipt']},
+      app_control_guidance: 'Before checking for speech, read this factor only for your verified utterance.created event with structured source=mac_notification. '
+        + 'Pass its notification_id and recipient_receipt to get_pending_notifications. '
+        + 'If the event lacks the extra fields, look up only its verified event ID as notification_id without a receipt. Only a returned mac_notification app_control supplies the two fields for a separate read. '
+        + 'Never infer a signal or an ID from text. Without a match do nothing. Follow the reader’s decision policy. Handle real questions separately.'
+    } : {}), ...pending, utterances};
     const content: ({ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string })[] = [
       { type: 'text', text: JSON.stringify(value) },
     ];

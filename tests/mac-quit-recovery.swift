@@ -14,8 +14,8 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
     let baseline = CommandLine.arguments.contains("--baseline")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        UserDefaults.standard.register(defaults: ["notificationSettingsImported": true, "monitoringPaused": true,
-            "shareAllMacNotifications": false, "selectedApps": [], "notificationSharingIntentID": UUID().uuidString])
+        UserDefaults.standard.register(defaults: ["notificationSettingsImported": true,
+            "selectedApps": [], "notificationSharingIntentID": UUID().uuidString])
         #if !BASELINE
         let quitEvent = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass),
             eventID: AEEventID(kAEQuitApplication), targetDescriptor: nil,
@@ -55,6 +55,9 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
         #endif
         sut.connectNotifications()
         sut.notifications?.healthTimer?.invalidate()
+        #if !BASELINE
+        checkNotificationSettings()
+        #endif
         sut.render()
         precondition(sut.notifications?.relaySuspended == false)
         displaceBundle()
@@ -157,6 +160,134 @@ final class QuitFixture: NSObject, NSApplicationDelegate {
     }
 
     #if !BASELINE
+    func checkNotificationSettings() {
+        let controller = sut.notifications!
+        let originalLanguage = sut.language, size = sut.window.contentView!.frame.size
+        sut.window.setContentSize(NSSize(width: 580, height: size.height))
+        sut.showingNotifications = true
+        sut.render()
+        // Use the real share checkbox while disconnected so this disposable
+        // fixture never starts observing the machine's notification center.
+        precondition(controller.paused && !controller.shareAllNotifications)
+        precondition(controller.pauseButton?.isHidden == true)
+        controller.setRelaySuspended(true, bridgeUnavailable: true)
+        controller.defaults.set(true, forKey: "monitoringPaused") // 0.6.6 first-run default
+        let setup = sut.state
+        sut.state["step"] = "network"
+        precondition(!sut.shouldRecheckConnection)
+        sut.state["servicesConfigured"] = true
+        precondition(sut.shouldRecheckConnection)
+        sut.state = setup
+        let share = buttons(sut.stack).first { $0.title == sut.tr("mac.share_all_mac_notifications_with_dot") }!
+        share.performClick(nil)
+        precondition(controller.shareAllNotifications && !controller.paused)
+        precondition(!controller.defaults.bool(forKey: "monitoringPaused"))
+        precondition(controller.notificationStatus == .conversationUnavailable)
+        precondition(controller.pauseButton?.isHidden == true)
+        controller.setRelaySuspended(true)
+        precondition(controller.notificationStatus == .paused)
+        controller.togglePause()
+        precondition(controller.paused)
+        controller.setRelaySuspended(false)
+        precondition(controller.pauseButton?.isHidden == false)
+        precondition(controller.pauseButton?.title == sut.tr("mac.start_notifications"))
+        for expected in [false, true, false] {
+            let box = buttons(sut.stack).first { $0.title == sut.tr("mac.share_all_mac_notifications_with_dot") }!
+            box.performClick(nil)
+            precondition(controller.shareAllNotifications == expected && controller.paused)
+            precondition(controller.pauseButton?.isHidden == !expected)
+        }
+        controller.registrations = ["AXWindowCreated=0"]
+        controller.detailsVisible = true
+        controller.updateState()
+        precondition(!controller.stateLabel.stringValue.contains("AXWindowCreated") && !controller.stateLabel.stringValue.contains("{registrations}"))
+        let local = NotificationController.Probe(id: "DOT-LAB-1234ABCD", body: "local fixture", dueAt: 1234)
+        let payload = try! NotificationController.localProbeBody(local, at: local.dueAt)
+        let object = try! JSONSerialization.jsonObject(with: payload) as! [String: Any]
+        precondition(object["local_probe"] as? Bool == true && object["body"] == nil && object["sharing_id"] == nil)
+        precondition(object["id"] as? String == local.notificationID && object["title"] as? String == local.id)
+        func receipt(_ id: String, _ status: String) -> Bool {
+            let data = try! JSONSerialization.data(withJSONObject: ["notification_id": id, "status": status])
+            return NotificationController.matchesLocalReceipt(data, for: local)
+        }
+        precondition(receipt(local.notificationID, "local_probe"))
+        precondition(!receipt(UUID().uuidString, "local_probe") && !receipt(local.notificationID, "accepted"))
+        precondition(!NotificationController.matchesLocalReceipt(nil, for: local))
+        let choice = controller.sharingIntentID, enabled = controller.shareAllNotifications, paused = controller.paused
+        for state in [NotificationStatus.latestConfirmed, .latestUnconfirmed, .recipientMismatch, .recipientUnverified, .conversationUnavailable] {
+            controller.saveDiagnostics(status: state)
+            let data = try! Data(contentsOf: controller.diagnosticURL)
+            let diagnostic = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+            precondition(diagnostic["notificationStatus"] as? String == state.rawValue)
+        }
+        for language in Localization.shared.languages {
+            sut.language = language
+            sut.render()
+            precondition(sut.statusItem.menu!.items.contains { $0.title == controller.notificationSummary })
+            precondition(controller.connectionLabel.stringValue == controller.notificationSummary)
+            let help = controller.statusHelp!
+            let latest: [NotificationStatus] = [.waitingForNotification, .latestUnconfirmed, .latestConfirmed]
+            let upgrading: [NotificationStatus] = [.upgradeWaiting, .upgradeUnconfirmed]
+            for state in upgrading {
+                precondition(state.titleKey == "mac.notification_upgrade_unconfirmed" && state.indicator == .attention)
+                precondition(state.helpKey == "mac.notification_upgrade_help" && !sut.tr(state.helpKey!).hasPrefix("mac."))
+            }
+            precondition(NotificationStatus.upgradeWaiting.latestKey(stage:nil) == "mac.notification_waiting_for_next")
+            precondition(NotificationStatus.upgradeUnconfirmed.latestKey(stage:nil) == "mac.notification_latest_unconfirmed")
+            precondition(NotificationStatus.upgradeUnconfirmed.latestKey(stage:"dot_delivery_failed") == "mac.notification_latest_failed")
+            precondition(latest.allSatisfy { $0.helpKey == nil })
+            precondition(Set(latest.map { sut.tr($0.titleKey) }) == [sut.tr("mac.notification_sharing_active")])
+            precondition(Set(latest.map { sut.tr($0.latestKey(stage: nil)!) }).count == 3)
+            precondition(NotificationStatus.latestUnconfirmed.latestKey(stage: "dot_silent") == "mac.notification_latest_unconfirmed")
+            precondition(NotificationStatus.latestUnconfirmed.latestKey(stage: "dot_delivery_failed") == "mac.notification_latest_failed")
+            precondition(NotificationStatus.latestConfirmed.latestKey(stage: "dot_silent") == "mac.notification_latest_silent")
+            precondition(NotificationStatus.latestConfirmed.latestKey(stage: "dot_deferred") == "mac.notification_latest_later")
+            let now = Date().timeIntervalSince1970
+            var probe = NotificationController.Probe(id: "test", body: "fixture", dueAt: now)
+            controller.probes = ["test": probe]
+            precondition(controller.testSummary(now: now) == sut.tr("mac.notification_test_waiting"))
+            precondition(controller.testSummary(now: now + 20) == sut.tr("mac.notification_test_missed"))
+            probe.detectedAt = now; probe.bodyMatched = true; probe.forwardingResult = .relayAccepted
+            controller.probes = ["test": probe]
+            precondition(controller.testSummary(now: now) == sut.tr("mac.notification_test_detected_local"))
+            let newChoice = sut.tr("mac.notification_recipient_mismatch_help")
+            precondition(!newChoice.isEmpty && !newChoice.hasPrefix("mac."))
+            precondition(NotificationStatus.recipientUnverified.helpKey == "mac.notification_recipient_mismatch_help")
+            precondition(NotificationStatus.recipientUnverified.indicator == .attention)
+            for state in NotificationStatus.allCases + [.permission, .recipientMismatch, .recipientUnverified, .conversationUnavailable,
+                                                         .recipientMismatch, .stopped, .expiredFailed, .ready] {
+                controller.displayStatus(state, trusted: state != .permission)
+                sut.window.contentView!.layoutSubtreeIfNeeded()
+                sut.stack.layoutSubtreeIfNeeded()
+                let title = controller.connectionLabel
+                precondition(title.stringValue == sut.tr(state.titleKey) && !title.stringValue.hasPrefix("mac."))
+                precondition(controller.permissionButton?.isHidden == (state != .permission))
+                let secondary = controller.latestLabel!
+                precondition(secondary.isHidden == !(latest + upgrading).contains(state))
+                precondition(secondary.stringValue == (state.latestKey(stage: nil).map { sut.tr($0) } ?? ""))
+                precondition(help.isHidden == (state.helpKey == nil))
+                precondition((help.stringValue == newChoice) == (state == .recipientMismatch || state == .recipientUnverified))
+                precondition(controller.sharingIntentID == choice && controller.shareAllNotifications == enabled && controller.paused == paused)
+                precondition(help.stringValue.contains("Dot Link.app") == (state == .permission))
+                precondition(help.stringValue.contains("−") == (state == .permission))
+                precondition((state.indicator == .ready) == (state == .ready || state == .latestConfirmed))
+                for field in [title, help, secondary, controller.testLabel!, controller.stateLabel] where !field.isHidden {
+                    let bounds = NSRect(x: 0, y: 0, width: field.frame.width, height: 1000)
+                    let required = field.cell!.cellSize(forBounds: bounds)
+                    precondition(field.frame.width > 0 && field.frame.width <= 580 - 64 &&
+                                 required.height <= field.frame.height + 1,
+                                 "\(language) \(state) \(field.frame.size) needs \(required)")
+                }
+            }
+        }
+        controller.detailsVisible = false; controller.probes = [:]; controller.registrations = []
+        sut.showingNotifications = false
+        sut.window.setContentSize(size)
+        sut.language = originalLanguage
+        controller.updateState()
+        print("PASS: notification status and guidance fit the Mac settings window in all languages")
+    }
+
     func checkInitialDiscoveryTimeout() {
         let originalLanguage = sut.language
         let pasteboard = NSPasteboard.withUniqueName()

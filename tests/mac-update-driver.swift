@@ -85,17 +85,36 @@ locked.showReady(toInstallAndRelaunch: { lockedChoice = $0 })
 precondition(lockedChoice == .skip && !preparedWhileLocked)
 func labels(_ view: NSView) -> [String] { (view as? NSTextField).map { [$0.stringValue] } ?? view.subviews.flatMap(labels) }
 locked.showUpdateNotFoundWithError(NSError(domain: "fixture", code: 0)) {}
-let messages = labels(locked.settingsView())
-precondition(messages.contains("最新バージョンです") && messages.contains(where: { $0.contains("アクセシビリティ") && $0.contains("追加し直して") }))
-locked.localize = { key, parameters in Localization.shared.text(key, language: "en", parameters) }; locked.refreshLanguage()
-precondition(labels(locked.settingsView()).contains(where: { $0.contains("Accessibility") && $0.contains("add Dot Link.app again") }))
+precondition(labels(locked.settingsView()).contains("最新バージョンです"))
+for language in Localization.shared.languages {
+    locked.localize = { key, parameters in Localization.shared.text(key, language: language, parameters) }
+    locked.refreshLanguage()
+    let button = Localization.shared.text("mac.check_for_updates", language: language)
+    let guidance = Localization.shared.text("mac.manual_update_help", language: language, ["button": button])
+    let settings = locked.settingsView()
+    let messages = labels(settings)
+    precondition(messages.contains(guidance) && guidance.contains(button) && !guidance.contains("\n"), language)
+    precondition(!messages.contains { $0.contains("Dot Link.app") || $0.contains("Accessibility") || $0.contains("アクセシビリティ") }, language)
+    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 480), styleMask: .titled, backing: .buffered, defer: false)
+    let content = window.contentView!
+    settings.translatesAutoresizingMaskIntoConstraints = false
+    content.addSubview(settings)
+    NSLayoutConstraint.activate([settings.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 32),
+                                 settings.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -32),
+                                 settings.topAnchor.constraint(equalTo: content.topAnchor)])
+    content.layoutSubtreeIfNeeded()
+    let help = (settings as! NSStackView).arrangedSubviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == guidance }!
+    let required = help.cell!.cellSize(forBounds: NSRect(x: 0, y: 0, width: help.frame.width, height: 1000))
+    let alignment = help.alignmentRect(forFrame: help.frame)
+    precondition(alignment.width > 0 && alignment.width <= 580 - 64 && required.height <= help.frame.height + 1,
+                 "\(language) \(help.frame.size) needs \(required)")
+}
 locked.localize = { key, parameters in Localization.shared.text(key, language: "ko", parameters) }; locked.refreshLanguage()
 precondition(locked.message == "최신 버전입니다")
 precondition(buttons(locked.settingsView()).contains(where: { $0.title == "업데이트 확인" }))
-precondition(labels(locked.settingsView()).contains(where: { $0.contains("손쉬운 사용") }))
 driver.applyAutomaticUpdatePolicy()
 precondition(driver.updater.automaticallyChecksForUpdates, "Lifting the policy restores the saved preference")
-print("PASS: disabled control, background veto, stale-preference install veto, manual check, bilingual recovery guidance, reversible preference")
+print("PASS: disabled control, background veto, stale-preference install veto, manual check in all languages, reversible preference")
 
 if CommandLine.arguments.contains("--preview") {
     app.setActivationPolicy(.regular)

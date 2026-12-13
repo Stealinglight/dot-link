@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { mkdirSync, rmSync } from 'node:fs';
 import { bridgeServer } from '../server/http.ts';
 import { conversationGuidance } from '../server/context-guidance.ts';
+import { notificationDecision } from '../server/notifications.ts';
 import { toolFixture } from './tool-response-fixture.ts';
 
 test('four tool reasons cross authenticated HTTP without leaking content or changing success', async t => {
@@ -90,14 +91,16 @@ test('read, routing and subscription reasons cross authenticated HTTP with safe 
       body: JSON.stringify({ jsonrpc: '2.0', id: 9, method, params }) });
     assert.equal(response.status, 200); return response.json();
   };
-  const check = (value: any, reason: string, factor = false) => {
+  const check = (value: any, reason: string, name?: string) => {
+    const policy = name === 'get_pending_notifications' ? {...conversationGuidance, response: notificationDecision}
+      : name === 'get_location_context' ? conversationGuidance : undefined;
     assert.equal(value.id, 9);
     assert.equal(value.error.code, reason === 'internal_error' ? -32603 : reason === 'challenge_failed' ? -32015 : -32602);
-    assert.deepEqual(value.error.data, { reason, ...(factor ? { conversation_guidance: conversationGuidance } : {}) });
+    assert.deepEqual(value.error.data, { reason, ...(policy ? { conversation_guidance: policy } : {}) });
     for (const secret of ['PRIVATE', ...Object.values(tokens), f.directory, f.subscription.delivery.secret, f.subscription.delivery.url]) assert(!JSON.stringify(value).includes(secret));
   };
   for (const name of ['get_status', 'get_pending_utterances', 'get_pending_notifications', 'get_location_context']) {
-    check(await call('tools/call', { name, arguments: { PRIVATE: true } }), 'invalid_arguments', name === 'get_location_context');
+    check(await call('tools/call', { name, arguments: { PRIVATE: true } }), 'invalid_arguments', name);
     assert((await call('tools/call', { name })).result);
   }
   check(await call('tools/call', { name: 'PRIVATE' }), 'unknown_tool');

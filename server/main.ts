@@ -5,12 +5,11 @@ import { switchBotCredentials, switchBotGeneration } from './switchbot/credentia
 import { HealthContext } from './health/context.ts';
 import { healthKeychain } from './health/vault.ts';
 import { fileURLToPath } from 'node:url';
-import { writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { WeatherContext } from './weather/context.ts';
 import { WeatherService } from './weather/service.ts';
 import { RainRateService } from './weather/rain-rate/service.ts';
-import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Bridge } from './bridge.ts';
 import { bridgeServer } from './http.ts';
@@ -53,7 +52,17 @@ const macVersion = process.env.DOT_LINK_APP_RUNTIME === '1' ? await macClientVer
 const routing = new DeliveryRouting(resolve('.runtime/chat-handoffs.json'), availability,
   owner => owner === legacyLocationOwner || pairing.authorizedSubject(owner), new RoutingDiagnostics(resolve('.runtime/routing-diagnostics.json'), macVersion));
 const bridge = new Bridge(resolve('.runtime/bridge-state.json'), new WebhookSender(safePost(hosts)), hosts, new LatencyLog(resolve('.runtime/latency-bridge.jsonl')), {routing});
-const notifications = tokens.notification ? new NotificationInbox(resolve('.runtime/notification-state.json'), new WebhookSender(safePost(hosts)), hosts, Date.now, routing) : undefined;
+let notifications: NotificationInbox | undefined;
+if (tokens.notification) {
+  try {
+    const path = resolve('.runtime/notification-state.json');
+    // Only a missing file is a first start. A broken link must not be
+    // replaced with an empty inbox that forgets the recipient or a stop.
+    const file = lstatSync(path, {throwIfNoEntry:false});
+    if (file && !file.isFile()) throw new Error('Invalid notification storage');
+    notifications = new NotificationInbox(path, new WebhookSender(safePost(hosts)), hosts, Date.now, routing);
+  } catch { console.error('Mac notification storage unavailable; ordinary conversation remains available'); }
+}
 const appExecutable = process.env.DOT_LINK_APP_RUNTIME === '1' ? fileURLToPath(new URL('../../../MacOS/DotLink', import.meta.url)) : undefined;
 const archiveDirectory = resolve('.runtime/factor-history');
 let history: LocationHistoryStore | undefined;
@@ -130,14 +139,7 @@ try {activation.push(new SharingActivation(health.activationStore,bridge,health,
 catch {console.error('Health activation unavailable; ordinary conversation remains available');}
 try { activation.push(new SharingActivation(resolve('.runtime/sharing-activation.json'), bridge, locations)); }
 catch { console.error('Sharing activation unavailable; ordinary conversation remains available'); }
-if (notifications) {
-  try {
-    const reception = new SharingActivation(resolve('.runtime/notification-sharing-activation.json'), bridge, notifications, Date.now, 'notification');
-    notifications.activationPhase = () => reception.notificationPhase();
-    activation.push(reception);
-  }
-  catch { console.error('Notification activation unavailable; ordinary conversation remains available'); }
-}
+notifications?.connectConversation(bridge);
 let places: PlaceAssociations | undefined;
 let placeTimer: NodeJS.Timeout | undefined;
 if (appExecutable) {

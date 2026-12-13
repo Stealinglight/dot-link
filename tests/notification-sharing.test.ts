@@ -388,11 +388,24 @@ test('no subscription retains the existing drop policy; legacy collectors migrat
   assert.equal(f.inbox.status().notificationCount,1);
 });
 
-test('explicit synthetic diagnostics remain separate from ordinary sharing and cannot activate Dot',async t=>{
+test('legacy Lab probes while sharing is off stay local even with both subscriptions still active',async t=>{
   const f=fixture();t.after(f.close);f.control(false);await f.bridge.subscribe(f.voice);await f.inbox.subscribe(f.notification);
-  await f.inbox.submit({...f.payload(),source_app:'Dot Notification Lab',title:'DOT-LAB-1234ABCD'});
-  await f.activation.sync();assert.deepEqual(f.activation.pending(),[]);assert.equal(f.events.filter(e=>e.name==='utterance.created').length,0);
-  await assert.rejects(f.inbox.submit({...f.payload(),source_app:'Dot Notification Lab',title:'DOT-LAB-1234ABCD',source_verification:'accessibility'}),/sharing is stopped/);
+  const {sharing_id, ...input}=f.payload();
+  const probe = {...input, source_app:'Dot Notification Lab', title:'DOT-LAB-1234ABCD',
+    body:'通知の読み取りテスト 1。選択・検知後にDotへ自動送信します。'};
+  const {body:_body, ...marker}=probe;
+  assert.deepEqual(await f.inbox.submit({...marker,local_probe:true}), {notification_id:probe.id,status:'local_probe'});
+  for (const body of [probe.body, '通知の読み取りテスト 2。外部への送信はありません。']) {
+    assert.deepEqual(await f.inbox.submit({...probe,body}), {notification_id:probe.id,status:'local_probe'});
+  }
+  for (const invalid of [{sharing_id}, {body:'Private text'}, {source_verification:'accessibility'}, {source_app:'Mail'}]) {
+    await assert.rejects(f.inbox.submit({...probe,...invalid}),/sharing is stopped/);
+  }
+  await f.activation.sync();
+  assert.deepEqual(f.activation.pending(),[]);
+  assert.deepEqual(f.events,[]);
+  assert.deepEqual(f.inbox.pending().notifications,[]);
+  assert.equal(f.inbox.status().notificationCount,0);
 });
 
 test('location and notification controls coexist in the bounded input envelope without replacing conversation',async t=>{

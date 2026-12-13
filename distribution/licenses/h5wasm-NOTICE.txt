@@ -1,9 +1,9 @@
 Dot Link uses the unmodified h5wasm ESM distribution to decode satellite precipitation estimates. The National Institute of Standards and Technology (NIST) developed h5wasm. The distribution includes the HDF5 library and WebAssembly runtime components. The complete upstream h5wasm license accompanies this notice in h5wasm-LICENSE.txt.
 
 Source: https://github.com/usnistgov/h5wasm
-HDF5 WebAssembly build: https://github.com/usnistgov/libhdf5-wasm/releases/tag/v0.6.0_4.0.23
+HDF5 WebAssembly build: https://github.com/usnistgov/libhdf5-wasm/releases/tag/v0.7.0_7.0.1
 
---- HDF5 2.0.0 ---
+--- HDF5 2.3.0 ---
 
 Copyright Notice and License Terms for
 HDF5 (Hierarchical Data Format 5) Software Library and Utilities
@@ -299,6 +299,7 @@ Kylie McClain
 Leah Neukirchen
 Luca Barbato
 Luka Perkov
+Lynn Ochs
 M Farkas-Dyck (Strake)
 Mahesh Bodapati
 Markus Wichmann
@@ -328,7 +329,6 @@ Stefan O'Rear
 Szabolcs Nagy
 Timo Teräs
 Trutz Behn
-Valentin Ochs
 Will Dietz
 William Haddon
 William Pitcock
@@ -368,7 +368,7 @@ domain. The code also comes with a fallback permissive license for use
 in jurisdictions that may not recognize the public domain.
 
 The smoothsort implementation (src/stdlib/qsort.c) is Copyright © 2011
-Valentin Ochs and is licensed under an MIT-style license.
+Lynn Ochs and is licensed under an MIT-style license.
 
 The x86_64 port was written by Nicholas J. Kain and is licensed under
 the standard MIT terms.
@@ -735,7 +735,7 @@ THE SOFTWARE.
 
 Copyright notice:
 
- (C) 1995-2022 Jean-loup Gailly and Mark Adler
+ (C) 1995-2026 Jean-loup Gailly and Mark Adler
 
   This software is provided 'as-is', without any express or implied
   warranty.  In no event will the authors be held liable for any damages
@@ -758,7 +758,7 @@ Copyright notice:
 
 --- libaec ---
 
-Copyright 2024 Mathis Rosenhauer, Moritz Hanke, Joerg Behrens, Luis Kornblueh
+Copyright 2026 Mathis Rosenhauer, Moritz Hanke, Joerg Behrens, Luis Kornblueh
 All rights reserved.
 
 Redistribution and use in source and binary forms, with or without

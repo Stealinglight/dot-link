@@ -93,6 +93,7 @@ enum NotificationReader {
 // Durable, bounded idempotency ledger: only opaque identities, generated UUIDs,
 // timestamps and enumerated delivery states are persisted. No notification text.
 final class NotificationDeliveryLedger {
+    private static let capacity = 4_096
     struct Entry: Codable {
         let identity: String
         let id: String
@@ -103,6 +104,7 @@ final class NotificationDeliveryLedger {
     private(set) var entries: [Entry]
     private(set) var healthy = true
     private let url: URL?
+    private var visibleWindows: [Set<String>] = []
     init(url: URL? = nil) {
         self.url = url
         if let url, FileManager.default.fileExists(atPath: url.path) {
@@ -111,7 +113,7 @@ final class NotificationDeliveryLedger {
                 guard data.count <= 2_000_000 else { throw CocoaError(.fileReadCorruptFile) }
                 entries = try JSONDecoder().decode([Entry].self, from: data)
                 let allowed: Set<String> = ["queued", "posting", "relay_received", "dot_notified", "dot_delivery_failed", "dot_read", "announced", "client_response_sent", "send_unconfirmed", "stopped", "excluded", "baseline", "not_subscribed", "dot_deferred", "dot_silent"]
-                guard entries.count <= 4096, Set(entries.map(\.identity)).count == entries.count,
+                guard entries.count <= Self.capacity, Set(entries.map(\.identity)).count == entries.count,
                       entries.allSatisfy({ $0.identity.count == 64 && $0.identity.allSatisfy(\.isHexDigit) && UUID(uuidString: $0.id) != nil && $0.observedAt.isFinite && $0.attempts >= 0 && $0.attempts <= 3 && allowed.contains($0.stage) })
                 else { throw CocoaError(.fileReadCorruptFile) }
                 for i in entries.indices where ["queued", "posting"].contains(entries[i].stage) { entries[i].stage = "send_unconfirmed" }
@@ -134,9 +136,33 @@ final class NotificationDeliveryLedger {
         } catch { healthy = false; return false }
     }
     func entry(_ identity: String) -> Entry? { entries.first { $0.identity == identity } }
-    func reserve(identity: String, at: Double, stage: String = "queued") -> Entry? {
+    // Each baseline or scan visits at most ten windows. Keep the preceding
+    // pass as well, since a new banner may be visited before an older window.
+    // Retain only the opaque IDs, including banners we cannot currently read.
+    func noteVisible(_ extractions: [NotificationExtraction]) {
+        visibleWindows.append(Set(extractions.compactMap(\.identity)))
+        if visibleWindows.count > 20 { visibleWindows.removeFirst() }
+    }
+    private func evictionIndex(active: Set<String>) -> Int? {
+        var protected = visibleWindows.reduce(into: Set<String>()) { $0.formUnion($1) }
+        // Preserve recent duplicates and the full receipt window queried by
+        // the forwarder, even if many baseline or excluded items intervened.
+        protected.formUnion(entries.suffix(100).map(\.identity))
+        protected.formUnion(entries.reversed().lazy.filter {
+            !["baseline", "excluded", "stopped"].contains($0.stage)
+        }.prefix(100).map(\.identity))
+        // An unconfirmed send may still have a scheduled retry. Protect
+        // live payloads independently of their last persisted delivery stage.
+        // Older receipts outside these windows cannot be refreshed or retried.
+        protected.formUnion(active)
+        return entries.firstIndex { !protected.contains($0.identity) }
+    }
+    func reserve(identity: String, at: Double, stage: String = "queued", active: @autoclosure () -> Set<String> = []) -> Entry? {
         guard healthy, entry(identity) == nil else { return nil }
-        guard entries.count < 4096 else { healthy = false; return nil }
+        if entries.count == Self.capacity {
+            guard let index = evictionIndex(active: active()) else { healthy = false; return nil }
+            entries.remove(at: index)
+        }
         let entry = Entry(identity: identity, id: UUID().uuidString.lowercased(), observedAt: at, stage: stage, attempts: 0)
         entries.append(entry)
         return save() ? entry : nil

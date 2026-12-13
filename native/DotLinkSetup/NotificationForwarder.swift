@@ -1,39 +1,68 @@
 import Foundation
 
 struct NotificationReception {
-    let subscribed: Bool
+    let subscribed: Bool?
     let state: String?
     let expired: Bool
     let activation: String?
+    private(set) var conversation: String?
+    let latestDecision: String?
+    let upgradeUnconfirmed: Bool
+    let recipientChanged: Bool
 
     init?(_ response: [String: Any]) {
-        guard let subscribed = response["notificationSubscribed"] as? Bool else { return nil }
-        self.subscribed = subscribed
+        subscribed = response["notificationSubscribed"] as? Bool
         state = response["notificationReception"] as? String
+        guard subscribed != nil || state == "conversation" || state == "unavailable" ||
+                state == "storage_unavailable" || state == "recipient_mismatch" || state == "stopped" || state == "off" else { return nil }
         expired = response["notificationSubscriptionExpired"] as? Bool == true
         activation = response["notificationActivation"] as? String
+        conversation = response["notificationConversation"] as? String
+        latestDecision = response["notificationLatestDecision"] as? String
+        upgradeUnconfirmed = state == "conversation" && response["notificationUpgradeUnconfirmed"] as? Bool == true
+        recipientChanged = response["notificationRecipientChanged"] as? Bool == true
+    }
+
+    mutating func waitForLatest() {
+        if conversation == "confirmed" || conversation == "available" { conversation = "unconfirmed" }
     }
 }
 
 // The Mac can observe notifications while Dot cannot yet receive them.
 // Use a single state for the menu, the settings summary and its guidance.
-enum NotificationStatus: CaseIterable {
+enum NotificationStatus: String, CaseIterable {
     case paused, migration, sharingOff, permission, waitingForObserver, onHold
     case checking, preparing, waitingForDot, expired, expiredWaiting, expiredFailed, failed, stopped, ready
+    case recipientMismatch, recipientUnverified, conversationUnavailable, waitingForNotification, latestUnconfirmed, latestConfirmed
+    case upgradeWaiting, upgradeUnconfirmed
 
     static func resolve(suspended: Bool, migrating: Bool, migrationRequested: Bool, paused: Bool,
                         sharing: Bool, trusted: Bool, observing: Bool, ledgerHealthy: Bool,
-                        reception: NotificationReception?) -> Self {
+                        reception: NotificationReception?, bridgeUnavailable: Bool = false) -> Self {
+        if bridgeUnavailable && sharing && !paused { return .conversationUnavailable }
         if suspended { return .paused }
         if migrating { return migrationRequested && !trusted ? .permission : .migration }
         if !sharing { return .sharingOff }
         if paused { return .paused }
         if !trusted { return .permission }
         if !observing { return .waitingForObserver }
-        if !ledgerHealthy { return .onHold }
+        if !ledgerHealthy || reception?.state == "storage_unavailable" { return .onHold }
         guard let reception else { return .checking }
         if reception.state == "stopped" { return .stopped }
         if reception.state == "off" { return .checking }
+        // Missing upgrade evidence does not mean the user changed Dot.
+        if reception.state == "recipient_mismatch" {
+            return reception.recipientChanged ? .recipientMismatch : .recipientUnverified
+        }
+        // The legacy subscription can remain active or expire independently.
+        if reception.state == "unavailable" { return .conversationUnavailable }
+        switch reception.conversation {
+        case "unavailable": return .conversationUnavailable
+        case "available": return reception.upgradeUnconfirmed ? .upgradeWaiting : .waitingForNotification
+        case "unconfirmed": return reception.upgradeUnconfirmed ? .upgradeUnconfirmed : .latestUnconfirmed
+        case "confirmed": return .latestConfirmed
+        default: if reception.state == "conversation" { return .checking }
+        }
         if reception.state == "needs_attention" || reception.activation == "failed" {
             return reception.expired ? .expiredFailed : .failed
         }
@@ -41,7 +70,7 @@ enum NotificationStatus: CaseIterable {
             return reception.activation == "pending" || reception.activation == "accepted" ? .expiredWaiting : .expired
         }
         // Older relays report only the subscription flag.
-        if reception.subscribed && (reception.state == nil || reception.state == "ready") { return .ready }
+        if reception.subscribed == true && (reception.state == nil || reception.state == "ready") { return .ready }
         if reception.activation == "accepted" { return .waitingForDot }
         return .preparing
     }
@@ -92,12 +121,33 @@ final class NotificationForwarder {
             let data = try JSONSerialization.data(withJSONObject: ["version": 1, "id": id, "epoch": epoch, "enabled": enabled, "updatedAt": now * 1000])
             try data.write(to: url, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            if lastSharingWrite?.epoch != epoch { reception = nil }
+            if lastSharingWrite?.epoch != epoch {
+                if !payloads.isEmpty { cancel() }
+                reception = nil; latestObservedID = nil; handledIDs.removeAll()
+            }
             lastSharingWrite = (id, epoch, enabled, now)
-        } catch { lastSharingWrite = nil; reception = nil }
+        } catch {
+            if !payloads.isEmpty { cancel() }
+            lastSharingWrite = nil; reception = nil
+        }
     }
     private var generation = 0
     private var statusTask: URLSessionDataTask?
+    private var latestObservedID: String?
+    private(set) var handledIDs = Set<String>()
+    var latestStage: String? {
+        // Confirmation refers to the relay's latest item, which can differ
+        // from the last observed banner. Older relays get a generic summary.
+        if reception?.conversation == "confirmed" {
+            switch reception?.latestDecision {
+            case "silent": return "dot_silent"
+            case "later": return "dot_deferred"
+            default: return nil
+            }
+        }
+        guard let latestObservedID else { return nil }
+        return ledger.entries.last { $0.id == latestObservedID }?.stage
+    }
     private(set) var extractionEvents: [ExtractionEvent] = []
     private(set) var reception: NotificationReception?
     var subscriptionReady: Bool? { reception?.subscribed }
@@ -108,11 +158,13 @@ final class NotificationForwarder {
         ledger = NotificationDeliveryLedger(url: runtime.appendingPathComponent("notification-menu-unified/delivery-ledger.json"))
     }
     func baseline(_ extractions: [NotificationExtraction]) {
+        ledger.noteVisible(extractions)
         for value in extractions {
-            if let identity = value.identity { _ = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "baseline") }
+            if let identity = value.identity { _ = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "baseline", active: Set(payloads.keys)) }
         }
     }
     func observe(_ extractions: [NotificationExtraction], selected: Bool) {
+        ledger.noteVisible(extractions)
         // The event may wake an idle app before its health timer runs. Refresh
         // before capturing the interval; retries must keep that captured ID.
         if selected, allowed(), let id = sharingIntentID { syncSharing(id: id) }
@@ -128,7 +180,7 @@ final class NotificationForwarder {
             }
             guard let identity = value.identity else { continue }
             if !selected {
-                let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "excluded") ?? ledger.entry(identity)
+                let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, stage: "excluded", active: Set(payloads.keys)) ?? ledger.entry(identity)
                 notificationID = entry?.id; disposition = "excluded"
                 continue
             }
@@ -138,8 +190,10 @@ final class NotificationForwarder {
                 disposition = "duplicate"; notificationID = existing.id; continue
             }
             guard payloads.count < 100 else { disposition = "queue_full"; continue }
-            guard let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970) else { disposition = "ledger_unavailable"; continue }
+            guard let entry = ledger.reserve(identity: identity, at: Date().timeIntervalSince1970, active: Set(payloads.keys)) else { disposition = "ledger_unavailable"; continue }
             disposition = "reserved"; notificationID = entry.id
+            latestObservedID = entry.id
+            reception?.waitForLatest()
             let payload = Payload(identity: identity, id: entry.id, sourceApp: notification.sourceApp, title: notification.title,
                 body: notification.body, observedAt: entry.observedAt, sharingID: lastSharingWrite?.enabled == true ? lastSharingWrite?.epoch : nil)
             payloads[identity] = payload
@@ -165,8 +219,25 @@ final class NotificationForwarder {
         request.httpBody = try JSONSerialization.data(withJSONObject: object)
         return request
     }
+    private func retryIfAllowed(_ payload: Payload, attempt: Int, generation current: Int) {
+        guard ledger.update(identity: payload.identity, stage: "send_unconfirmed", attempts: attempt),
+              attempt < 3, allowed() else {
+            payloads.removeValue(forKey: payload.identity)
+            return
+        }
+        // Keep only the opaque identity in the timer. Cancelling the queue
+        // releases the content even while a retry is waiting.
+        DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay) { [weak self, identity = payload.identity] in
+            guard let self, self.generation == current, let id = self.sharingIntentID else { return }
+            self.syncSharing(id: id)
+            guard let queued = self.payloads[identity] else { return }
+            self.post(queued, attempt: attempt + 1, generation: current)
+        }
+    }
     private func post(_ payload: Payload, attempt: Int, generation current: Int) {
-        guard generation == current, allowed(), ledger.healthy, payloads[payload.identity] != nil else { return }
+        guard generation == current, payloads[payload.identity] != nil else { return }
+        guard allowed(), ledger.healthy, let interval = lastSharingWrite,
+              interval.enabled, interval.epoch == payload.sharingID else { cancel(); return }
         do {
             var object: [String: Any] = ["id": payload.id,
                 "source_app": payload.sourceApp, "title": payload.title, "body": payload.body,
@@ -186,12 +257,7 @@ final class NotificationForwarder {
                         _ = self.ledger.update(identity: payload.identity, stage: stage)
                         self.payloads.removeValue(forKey: payload.identity)
                     } else {
-                        _ = self.ledger.update(identity: payload.identity, stage: "send_unconfirmed")
-                        if attempt < 3, self.allowed() {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + self.retryDelay) { [weak self] in
-                                self?.post(payload, attempt: attempt + 1, generation: current)
-                            }
-                        } else { self.payloads.removeValue(forKey: payload.identity) }
+                        self.retryIfAllowed(payload, attempt: attempt, generation: current)
                     }
                     self.changed()
                     self.refreshStatus()
@@ -199,8 +265,8 @@ final class NotificationForwarder {
             }
             tasks[payload.identity] = task; task.resume()
         } catch {
-            _ = ledger.update(identity: payload.identity, stage: "send_unconfirmed")
-            payloads.removeValue(forKey: payload.identity); changed()
+            retryIfAllowed(payload, attempt: attempt, generation: current)
+            changed()
         }
     }
     private static func stage(_ status: String?) -> String {
@@ -210,6 +276,16 @@ final class NotificationForwarder {
         case "failed": return "dot_delivery_failed"
         default: return "relay_received"
         }
+    }
+    // A reserved chat handoff might never be claimed. Neither reservation nor
+    // the webhook acknowledgement proves Dot read and handled the item.
+    private static func handledID(_ record: [String: Any]) -> String? {
+        guard record["dot_read_at"] is String, let id = record["id"] as? String else { return nil }
+        if record["status"] as? String == "chat_handoff" {
+            // A prior deferral does not confirm the subsequent handoff.
+            return record["chat_claimed"] as? Bool == true ? id : nil
+        }
+        return record["decided_at"] is String || record["announced_at"] is String ? id : nil
     }
     func refreshStatus() {
         guard statusTask == nil else { return }
@@ -223,19 +299,25 @@ final class NotificationForwarder {
                     let http = (response as? HTTPURLResponse)?.statusCode ?? 0
                     guard error == nil, http == 200, let data,
                           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                          let reception = NotificationReception(value),
+                          var reception = NotificationReception(value),
                           let records = value["notifications"] as? [[String: Any]] else {
                         self.reception = nil; self.changed(); return
                     }
                     // Earlier delivery receipts are still useful, but the status from
                     // before a pause or a change in sharing is no longer current.
-                    if let epoch, self.lastSharingWrite?.epoch == epoch { self.reception = reception }
+                    if let epoch, self.lastSharingWrite?.epoch == epoch {
+                        // A poll can race a new post. Never show the preceding
+                        // item's confirmation while the newer one is outstanding.
+                        self.handledIDs = Set(records.compactMap(Self.handledID))
+                        if let latest = self.latestObservedID, !self.handledIDs.contains(latest) { reception.waitForLatest() }
+                        self.reception = reception
+                    }
                     for record in records {
                         guard let id = record["id"] as? String, let entry = entries.first(where: { $0.id == id }),
                               let status = record["status"] as? String, status != "unknown" else { continue }
                         var stage = Self.stage(status)
                         if record["dot_read_at"] is String, stage != "announced" { stage = "dot_read" }
-                        if record["disposition"] as? String == "later" { stage = "dot_deferred" }
+                        if status != "chat_handoff", record["disposition"] as? String == "later" { stage = "dot_deferred" }
                         if record["disposition"] as? String == "silent" { stage = "dot_silent" }
                         if record["client_response_at"] is String { stage = "client_response_sent" }
                         if self.ledger.entry(entry.identity)?.stage != stage { _ = self.ledger.update(identity: entry.identity, stage: stage) }

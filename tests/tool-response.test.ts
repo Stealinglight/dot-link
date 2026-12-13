@@ -4,15 +4,18 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { z } from 'zod';
 import { Bridge } from '../server/bridge.ts';
-import { NotificationInbox } from '../server/notifications.ts';
+import { NotificationInbox, notificationDecision } from '../server/notifications.ts';
+import { conversationGuidance } from '../server/context-guidance.ts';
 import { rpc } from '../server/http.ts';
 import { toolFixture } from './tool-response-fixture.ts';
 
-function rejection(response: any, reason: string, excluded: string[] = []) {
+function rejection(response: any, reason: string, excluded: string[] = [], name?: string) {
   assert.equal(response.jsonrpc, '2.0');
   assert.equal(response.id, 7);
   assert.equal(response.error?.code, reason === 'internal_error' ? -32603 : -32602);
-  assert.deepEqual(response.error.data, { reason });
+  const expected = name === 'get_pending_notifications'
+    ? {reason, conversation_guidance: {...conversationGuidance, response: notificationDecision}} : {reason};
+  assert.deepEqual(response.error.data, expected);
   assert.equal(response.result, undefined);
   assert.equal(typeof response.error.message, 'string');
   for (const value of excluded) assert(!JSON.stringify(response).includes(value), 'Response must not expose supplied values');
@@ -106,7 +109,7 @@ test('unknown, disabled and malformed tools expose routing or argument reasons',
     ['announce_notification_to_g2', {}, undefined], ['set_notification_disposition', {}, undefined],
   ] as const) {
     const result = await rpc(f.bridge, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name, arguments: args } }, inbox) as any;
-    rejection(result, name === 'unknown_tool' ? 'unknown_tool' : !inbox ? 'tool_unavailable' : 'invalid_arguments');
+    rejection(result, name === 'unknown_tool' ? 'unknown_tool' : !inbox ? 'tool_unavailable' : 'invalid_arguments', [], name);
   }
 });
 

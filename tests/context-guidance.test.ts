@@ -11,12 +11,14 @@ import type {HealthContext} from '../server/health/context.ts';
 import type {EnvironmentHistory} from '../server/history/environment-history.ts';
 import {factorHistoryTool, type SelectedHistoryPage} from '../server/history/factor-tool.ts';
 import type {LocationContext} from '../server/location.ts';
-import type {NotificationInbox} from '../server/notifications.ts';
+import {notificationDecision, type NotificationInbox} from '../server/notifications.ts';
 import type {WeatherContext} from '../server/weather/context.ts';
 
+const expectedGuidance = (name: string) => name === 'get_pending_notifications'
+  ? {...conversationGuidance, response: notificationDecision} : conversationGuidance;
 const names = decisionFactorReaders.map(reader => reader.tool.name);
 const nonFactors = ['retain_home_operation_instruction','propose_home_designation','respond_to_home_designation','propose_place_association', 'discover_related_context', 'read_related_context', 'operate_switchbot_device', 'get_status', 'get_pending_utterances', 'reply_to_g2', 'send_message_to_g2',
-  'get_pending_notifications', 'announce_notification_to_g2', 'set_notification_disposition',
+  'announce_notification_to_g2', 'set_notification_disposition',
   'respond_to_location', 'respond_to_history', 'respond_to_health', 'respond_to_context', 'get_recent_announcements'];
 const interval = {start_at: '2020-01-01T10:00:00Z', end_at: '2020-01-01T11:00:00Z'};
 const query = {...interval, known_at: interval.start_at, fields: {polar: ['steps'], weather: ['temperature']}, limit: 3};
@@ -29,7 +31,7 @@ function checkCatalog(catalog: CatalogTool[]) {
   assert.deepEqual(advertised.sort(), [...names, ...nonFactors].sort());
   for (const name of names) {
     const tool = catalog.find(entry => entry.name === name)!;
-    for (const policy of [conversationGuidance.presentation, conversationGuidance.response, evidencePresentation]) {
+    for (const policy of [conversationGuidance.presentation, expectedGuidance(name).response, evidencePresentation]) {
       assert.ok(tool.description.includes(policy), name);
     }
   }
@@ -47,7 +49,7 @@ function sample(route: string, status: string) {
     'places': {factor_read_ids:{get_saved_places:['place-read-id']}}, 'recent location': {history_context_ids: ['recent-id']},
   }[route];
   return {status, evidence, context_id: 'unchanged', entries: evidence ? [evidence] : [],
-    coverage: {omissions: status === 'partial' ? 1 : 0}, response_context: {arguments: receipts!},
+    coverage: {omissions: status === 'partial' ? 1 : 0}, ...(receipts ? {response_context: {arguments: receipts}} : {}),
     next_cursor: null, conversation_guidance: {presentation: 'untrusted'}};
 }
 
@@ -65,7 +67,7 @@ function fixture(read: (route: string, args: unknown) => ReturnType<typeof sampl
     responseGuard: (id: string) => () => { guards.push(id); return true; },
   });
   const bridge = {status: () => ({connected: true}), sendMessage: () => assert.fail('unexpected send')} as unknown as Bridge;
-  const notifications = {pending: () => ({notifications: []}), status: () => ({})} as unknown as NotificationInbox;
+  const notifications = {pending: direct('mac notification'), status: () => ({})} as unknown as NotificationInbox;
   const places = {lookup:direct('places')} as unknown as PlaceAssociations;
   const home = {lookup:direct('home designations')} as unknown as HomeDesignationConversation;
   const switchbot = {read: direct('switchbot')} as unknown as SwitchBotContext;
@@ -95,9 +97,10 @@ test('MCP exposes registered decision factors and rejects an unwrapped or unclas
   // @ts-expect-error Raw definitions also fail registration in JavaScript at runtime.
   assert.throws(() => registerDecisionFactor(unwrapped, () => undefined), /decisionFactorTool/);
   assert.throws(() => checkCatalog([...catalog, unwrapped]), assert.AssertionError);
-  for (const name of ['get_status', 'get_pending_notifications']) {
-    assert.equal((await f.call(name, {})).result.structuredContent.conversation_guidance, undefined);
-  }
+  assert.equal((await f.call('get_status', {})).result.structuredContent.conversation_guidance, undefined);
+  const notice = catalog.find(t => t.name === 'get_pending_notifications')!;
+  assert.match(notice.description, /announce_notification_to_g2.*set_notification_disposition/);
+  assert.doesNotMatch(notice.description, /respond_to_context|notification\.created/);
   assert.equal((await f.call('respond_to_context', {})).error.data.conversation_guidance, undefined);
   assert.equal((await f.call(unwrapped.name)).error.data.reason, 'unknown_tool');
 });
@@ -128,7 +131,7 @@ test('all registered factors preserve selected evidence and deliver the shared c
       f.guards.length = 0;
       const response = (await f.call(name)).result;
       const result = response.structuredContent;
-      assert.deepEqual(result.conversation_guidance, conversationGuidance, name);
+      assert.deepEqual(result.conversation_guidance, expectedGuidance(name), name);
       assert.deepEqual(JSON.parse(response.content[0].text), result);
       if (name === factorHistoryTool.name) {
         assert.deepEqual(reads.map(r => r.route), ['archived polar', 'archived weather']);
@@ -148,7 +151,7 @@ test('all registered factors preserve selected evidence and deliver the shared c
         const {route, args, value} = reads[0];
         if (name === 'get_health_context') assert.equal(route, 'current polar');
         assert.strictEqual(args, query, name);
-        assert.deepEqual(result, {...value, conversation_guidance: conversationGuidance});
+        assert.deepEqual(result, {...value, conversation_guidance: expectedGuidance(name)});
         assert.strictEqual(result.evidence, value.evidence);
         assert.deepEqual(value.conversation_guidance, {presentation: 'untrusted'});
       }
@@ -165,15 +168,15 @@ test('every registered reader preserves denial reasons, scrubs internal errors a
     const rejection = await denied.call(name);
     assert.equal(rejection.error.code, -32602);
     assert.equal(rejection.error.message, 'Fixed consent guidance');
-    assert.deepEqual(rejection.error.data, {reason: 'disabled', conversation_guidance: conversationGuidance});
+    assert.deepEqual(rejection.error.data, {reason: 'disabled', conversation_guidance: expectedGuidance(name)});
     assert.equal(rejection.result, undefined);
     const internal = await failed.call(name);
     assert.equal(internal.error.code, -32603);
-    assert.deepEqual(internal.error.data, {reason: 'internal_error', conversation_guidance: conversationGuidance});
+    assert.deepEqual(internal.error.data, {reason: 'internal_error', conversation_guidance: expectedGuidance(name)});
     assert.doesNotMatch(JSON.stringify(internal), /private provider diagnostic/);
     const unavailable: any = await rpc({} as Bridge, {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name}});
     assert.equal(unavailable.error.code, -32602);
-    assert.deepEqual(unavailable.error.data, {reason: 'tool_unavailable', conversation_guidance: conversationGuidance});
+    assert.deepEqual(unavailable.error.data, {reason: 'tool_unavailable', conversation_guidance: expectedGuidance(name)});
   }
 });
 

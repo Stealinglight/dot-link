@@ -85,6 +85,21 @@ test('notification ingestion requires its own key and only Dot announcements ent
   assert.equal((await post('/mcp', tokens.notification, {})).status, 401);
   assert.equal((await post('/api/utterances', tokens.notification, { id: randomUUID(), text: 'not allowed' })).status, 401);
   assert.equal((await post('/api/notifications', tokens.notification, n)).status, 400); // No subscriber yet.
+  const probe = {local_probe:true, id:randomUUID(), source_app:'Dot Notification Lab', title:'DOT-LAB-0ABCDE45',
+    source_verification:'synthetic-test-marker', observed_at:new Date().toISOString()};
+  for (const key of [tokens.mcp, tokens.device, 'incorrect']) {
+    assert.equal((await post('/api/notifications', key, probe)).status, 401);
+  }
+  const receipt = await post('/api/notifications', tokens.notification, probe);
+  assert.equal(receipt.status, 200);
+  assert.deepEqual(await receipt.json(), {notification_id:probe.id, status:'local_probe'});
+  for (const invalid of [{id:'bad'}, {local_probe:false}, {local_probe:'true'}, {source_verification:'accessibility'},
+    {body:'Private text'}, {sharing_id:randomUUID()}, {title:'DOT-LAB-0AbCDE45'}, {source_app:'Mail'},
+    {observed_at:new Date(Date.now()-120_000).toISOString()}, {observed_at:new Date(Date.now()+60_000).toISOString()}]) {
+    assert.equal((await post('/api/notifications', tokens.notification, {...probe,...invalid})).status, 400);
+  }
+  assert.equal(inbox.status().notificationCount, 0);
+  assert.equal(inbox.status().notificationSubscribed, false);
   await inbox.subscribe({ name: 'notification.created', arguments: { session_id: 'personal-g2' }, delivery: { mode: 'webhook', url: 'https://callback.example.test/events', secret: 'whsec_' + randomBytes(32).toString('base64') } });
   assert.equal((await post('/api/notifications', tokens.notification, n)).status, 200);
   const history = () => fetch(base + '/api/messages', { headers: { Authorization: `Bearer ${tokens.device}` } }).then(r => r.json());

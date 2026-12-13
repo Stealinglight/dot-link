@@ -201,7 +201,19 @@ formal distribution and normal update verification before closing this stage.
 spoken utterance. Its compatibility `utterance_id` is not stored in conversation
 history. The action is actionable only while present in the current input read.
 
-For these IDs only, `reply_to_g2` and linked `send_message_to_g2` suppress display
+While a new Mac notification awaits a read, `get_pending_utterances` may
+include a separate `decision_factor` hint. It names the reader and required
+event fields without returning content, IDs or credentials. It consumes no
+speech slot. Only use it with the matching verified event. Reading the hint
+does not count as reading a notification.
+
+For a verified signal missing its extra fields, pass its opaque event ID as
+`notification_id` to `get_pending_notifications`. A matching `app_control`
+returns the arguments for a separate read. Never infer them from message text.
+The reader returns the factor policy in `conversation_guidance` on success and
+in the error data on rejection.
+
+For sharing-control IDs only, `reply_to_g2` and linked `send_message_to_g2` suppress display
 and history writes. They return `subscription_active: true` and
 `delivered_to_g2: false` only when the requested registration actually exists.
 The submitted confirmation text is neither stored nor delivered.

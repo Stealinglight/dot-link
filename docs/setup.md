@@ -231,6 +231,8 @@ Leave sharing on during normal updates and restarts. Dot Link checks that the sa
 
 The Mac menu and settings show whether sharing is off, monitoring is paused, access is missing or the connection cannot be verified. The current sharing state appears separately from Dot’s decision on the latest notification. After a restart the Mac waits for a new notification. A forwarded item stays unconfirmed until Dot reads it and chooses to announce, defer or stay silent. A confirmed decision does not prove an announcement appeared in chat or on your glasses.
 
+If sharing is on hold because the Mac cannot keep track of notifications, check available storage and reopen Dot Link. If the warning persists, keep the saved data intact and report the problem. Changing Accessibility access or reconnecting Dot will not repair notification storage.
+
 **Send test notification** checks whether this Mac detects the example. It requires permission for Dot Link to show notifications in macOS. When sharing is active, the test also shows whether Dot handled that example. Local detection alone does not confirm Dot received it. The test never turns sharing on.
 
 Turning sharing off, pausing collection or removing Accessibility access stops new sharing. An unexpected app exit ends intake within 30 seconds. Stopping notifications leaves conversation and other sharing choices alone. Dot Link preserves an explicit reception stop from an earlier version until you choose to enable sharing again.

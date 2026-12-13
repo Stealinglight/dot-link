@@ -14,7 +14,7 @@ struct NotificationReception {
         subscribed = response["notificationSubscribed"] as? Bool
         state = response["notificationReception"] as? String
         guard subscribed != nil || state == "conversation" || state == "unavailable" ||
-                state == "recipient_mismatch" || state == "stopped" || state == "off" else { return nil }
+                state == "storage_unavailable" || state == "recipient_mismatch" || state == "stopped" || state == "off" else { return nil }
         expired = response["notificationSubscriptionExpired"] as? Bool == true
         activation = response["notificationActivation"] as? String
         conversation = response["notificationConversation"] as? String
@@ -46,7 +46,7 @@ enum NotificationStatus: String, CaseIterable {
         if paused { return .paused }
         if !trusted { return .permission }
         if !observing { return .waitingForObserver }
-        if !ledgerHealthy { return .onHold }
+        if !ledgerHealthy || reception?.state == "storage_unavailable" { return .onHold }
         guard let reception else { return .checking }
         if reception.state == "stopped" { return .stopped }
         if reception.state == "off" { return .checking }

@@ -52,7 +52,9 @@ async function inspect() {
   if (!bridge) issues.push('Macの中継が停止しています。「接続設定を自動で整える」で起動できます。');
   else if (!subscribed) issues.push('Dotの音声受信が未接続です。Dot側でG2連携を再開してください。');
   if (!voiceOnly && bridge && !notificationSubscribed && !['conversation', 'off', 'stopped'].includes(notificationReception)) {
-    issues.push('Macの通知を共有する接続を確認できません。');
+    issues.push(notificationReception === 'storage_unavailable'
+      ? 'このMacで通知の記録を利用できないため、通知の共有を停止しています。'
+      : 'Macの通知を共有する接続を確認できません。');
   }
   if (!tunnel) issues.push('Dotへの接続が復帰待ちです。続く場合は接続設定を整えてください。');
   if (ts?.state === 'ready' && !device) issues.push('iPhone用の接続先に到達できません。接続設定を整えてください。');

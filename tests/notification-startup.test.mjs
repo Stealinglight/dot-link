@@ -15,10 +15,10 @@ const startup = `
   Server.prototype.listen = function () { server = this; return this; };
   await import(process.argv[1]);
   const [handle] = server.listeners('request');
-  async function post(url, payload, key) {
+  async function post(url, payload, key, method = 'POST') {
     const body = Buffer.from(JSON.stringify(payload));
     const request = Object.assign(Readable.from([body]), {
-      url, method:'POST', headers:{authorization:'Bearer ' + key.repeat(40)},
+      url, method, headers:{authorization:'Bearer ' + key.repeat(40)},
     });
     let reply;
     await handle(request, {setHeader() {}, writeHead() {}, end(value) { reply = JSON.parse(value); }});
@@ -29,7 +29,8 @@ const startup = `
   const status = (await rpc('tools/call', {name:'get_status', arguments:{}})).structuredContent;
   const native = await post('/api/notifications/status', {ids:[]}, 'c');
   const wrong = await post('/api/notifications/status', {ids:[]}, 'a');
-  console.log(JSON.stringify({names, subscribed:status.subscribed, native, wrong}));
+  const device = await post('/api/status', {}, 'b', 'GET');
+  console.log(JSON.stringify({names, subscribed:status.subscribed, native, wrong, deviceReception:device.notificationReception}));
   server.emit('close');
 `;
 
@@ -57,10 +58,11 @@ for (const state of ['invalid JSON', 'invalid schema', 'unreadable directory', '
       new URL('../server/main.ts', import.meta.url).href], {cwd:root, env:{HOME:root}, encoding:'utf8', timeout:15000});
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.stderr, /private-marker/);
-    const {names, subscribed, native, wrong} = JSON.parse(result.stdout);
+    const {names, subscribed, native, wrong, deviceReception} = JSON.parse(result.stdout);
+    assert.equal(deviceReception, native.notificationReception);
     assert.equal(wrong.error, 'Unauthorized');
     if (state !== 'first start') assert.deepEqual(native, {
-      notificationReception:'unavailable', notificationSubscribed:false, notifications:[],
+      notificationReception:'storage_unavailable', notificationSubscribed:false, notifications:[],
     });
     assert.equal(subscribed, true);
     assert.deepEqual(JSON.parse(readFileSync(bridge, 'utf8')), initial);

@@ -349,7 +349,11 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
   const cursor = () => `${instance}:${revision}`;
   const history = (owner: string | undefined, ownerActions: boolean) => [...bridge.history(owner), ...bridge.outboundHistory(owner), ...(notifications?.history(owner) ?? [])]
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-100).map(row => viewConversationRow(row, ownerActions));
-  const deviceStatus = (owner?: string) => ({ ...bridge.status(), previouslySubscribed: bridge.hasPreviousSubscription(), photoAttachments: 1, ...(bridge.routing && availability && owner ? {conversationDeleteProtocol: 1} : {}), ...(places && owner ? {placeAssociationProtocol: 1,placeConversationProtocol:1} : {}), ...(home && owner ? {homeConversationProtocol:1} : {}), ...(archives && owner ? {factorHistoryProtocol: 1} : {}), ...(notifications?.status() ?? {}), ...(locations?.status() ?? {}), ...(histories?.status(owner) ?? {}), ...(weather?.status(owner) ?? {}), ...(health?.status(owner) ?? {}), ...(switchbot?.status(owner) ?? {}) });
+  // A configured collector with an unreadable inbox is distinct from a
+  // disconnected Dot. Keep the reason local to authenticated status checks.
+  const notificationFault = tokens.notification && !notifications
+    ? {notificationReception:'storage_unavailable', notificationSubscribed:false} : undefined;
+  const deviceStatus = (owner?: string) => ({ ...bridge.status(), previouslySubscribed: bridge.hasPreviousSubscription(), photoAttachments: 1, ...(bridge.routing && availability && owner ? {conversationDeleteProtocol: 1} : {}), ...(places && owner ? {placeAssociationProtocol: 1,placeConversationProtocol:1} : {}), ...(home && owner ? {homeConversationProtocol:1} : {}), ...(archives && owner ? {factorHistoryProtocol: 1} : {}), ...(notifications?.status() ?? notificationFault), ...(locations?.status() ?? {}), ...(histories?.status(owner) ?? {}), ...(weather?.status(owner) ?? {}), ...(health?.status(owner) ?? {}), ...(switchbot?.status(owner) ?? {}) });
   const snapshot = (owner: string | undefined, ownerActions: boolean) => ({ revision: cursor(), status: deviceStatus(owner), messages: history(owner, ownerActions) });
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -465,8 +469,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
         const query = await body(request);
         // A disabled inbox must not look like a successful check or a lost
         // Accessibility permission. No ingestion route is open in this state.
-        send(200, notifications ? notifications.deliveryStatus(query) :
-          {notificationReception:'unavailable', notificationSubscribed:false, notifications:[]});
+        send(200, notifications ? notifications.deliveryStatus(query) : {...notificationFault, notifications:[]});
         return;
       }
       if (request.url === '/api/updates' && request.method === 'GET') {

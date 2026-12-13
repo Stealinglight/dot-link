@@ -2,5 +2,5 @@
   "name": "dot-hub-packaging-tools",
   "private": true,
   "type": "module",
-  "dependencies": { "@evenrealities/evenhub-cli": "0.2.0", "typescript": "7.0.2" }
+  "dependencies": { "@evenrealities/evenhub-cli": "0.3.1", "typescript": "7.0.2" }
 }

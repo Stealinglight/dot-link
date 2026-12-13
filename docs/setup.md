@@ -492,17 +492,16 @@ the same Dot.
 2. Enter its **Client ID** and **Client Secret**, choose **Connect Polar**, and complete
    Polar login and consent in the browser. The callback stays on this Mac.
 3. In the Even companion, open **Sharing settings → Health context** to enable sharing.
-   The same Dot can use relevant health context with your conversation and other
-   permitted information; there is no separate health agent or notification switch.
-   Tool descriptions and health results include guidance for interpreting possible
-   fatigue, tension and energy and adapting conversation or suggestions.
-   For example, when you want to save energy for a later appointment, Dot can
-   consider how active you have been and suggest an easier route. No setup
-   chat is required to teach this guidance. These are tentative interpretations,
-   not measured state labels or guaranteed detection.
+   Your Dot can take shared records into account in everyday conversations.
+   For example, if you have plans later, it can suggest an easier way to get
+   there without waiting for you to mention feeling tired. When something
+   changes from your usual pattern, Dot can also check in if it would help
+   right then. No extra switch or setup chat is needed. Tell Dot when you
+   prefer quiet. Turn off **Health context** to stop sharing and further reads.
 
 Keep Polar Flow synchronized. Acquisition runs about every 30 minutes while sharing
-is on; missing categories can be normal. Profile values are registered information,
+is on. Records can arrive late or have gaps. This feature provides no live
+monitoring, diagnosis or emergency alerts. Profile values are registered information,
 not measurements made by Loop. **Fetch profile again** updates height, weight and
 date of birth after a successful Polar read. Sharing OFF also blocks profile refresh.
 

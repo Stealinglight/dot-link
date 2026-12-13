@@ -165,7 +165,7 @@ For activity intensity, the Mac retains provider classifications and source samp
 timestamps (up to 2,500 per day), plus counts across all valid distinct returned
 samples. Tool responses share a 96-sample detail budget across returned days and mark
 reduction. When storage retained the full sample list, the Mac counts selected
-samples by source hour at read time. History returns these counts only when
+samples by source hour and activity class at read time. History returns these counts only when
 activity zone samples are requested. Counts do not establish durations. Old count-only records cannot
 recover timestamps. The same health sharing, encryption and expiry rules apply.
 
@@ -208,6 +208,13 @@ ordinary seven-day context. Deleting Polar history clears both stored observatio
 histories and preserves the latest profile. Disconnecting the account or deleting
 health data also removes the archive. A full external backup with the original
 keys and policy can still contain older records.
+
+While sharing is on, the Mac can tell the same connected Dot which categories
+of Polar records were added or revised, such as sleep or activity. These names
+can reveal the type of data available. The event includes no measurement values,
+profile fields, observation times or health assessment. Dot can then read relevant
+records under the existing sharing permission. It may use them for everyday
+suggestions or a timely check-in.
 
 The Mac keeps an encrypted local record of its request for Polar event updates.
 It stores the request identifier, delivery status and retry timing so a restart

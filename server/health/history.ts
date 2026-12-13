@@ -100,23 +100,34 @@ function sampleMatches(time: string, date: string | undefined, start: number, en
   return wall-14*3600_000<end && wall+12*3600_000>=start;
 }
 
-// Keep the source clock, including for offset-free samples. Count before
-// truncating the response, but never extrapolate from thinned storage.
-export function activityHours(row: Observation, samples: readonly {time:string}[]) {
-  if (!samples.length || row.values.activity_zone_samples_reduced === true) return {};
+type ActivityZone = NonNullable<Observation['activity_zone_samples']>[number]['zone'];
+type ZoneCounts = Record<number, Partial<Record<ActivityZone, number>>>;
+export type ActivityHourCounts = {
+  stored_samples_by_source_hour?: number[];
+  zone_counts_by_source_hour?: ZoneCounts;
+};
+
+// Count the selected samples before thinning the response. A short bout of
+// movement can disappear from the excerpt. Keep the original source clock.
+export function activityHours(row: Observation, samples: readonly {time:string;zone?:ActivityZone}[]): ActivityHourCounts {
+  if (!samples.length || !row.source_local_date || row.values.activity_zone_samples_reduced === true) return {};
   const counts = Array<number>(24).fill(0);
-  for (const {time} of samples) {
-    const hour = /T([01]\d|2[0-3]):/.exec(time);
-    if (!hour) return {};
-    counts[Number(hour[1])]++;
+  const zones: ZoneCounts = {};
+  for (const {time,zone} of samples) {
+    const match = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):[0-5]\d/.exec(time);
+    if (!match || match[1] !== row.source_local_date || !zone) return {};
+    const hour = Number(match[2]);
+    counts[hour]++;
+    const byZone = zones[hour] ??= {};
+    byZone[zone] = (byZone[zone] ?? 0) + 1;
   }
-  return {stored_samples_by_source_hour: counts};
+  return {stored_samples_by_source_hour: counts, zone_counts_by_source_hour: zones};
 }
 
 function renderEntry(row: Observation, fields: Field[], start: number, end: number) {
   const values: Record<string,unknown>={}, missing: Field[]=[];
-  let detailCoverage: {scope:string;stored_samples:number;possible_or_exact_matches:number;returned_samples:number;reduced:boolean;
-    selection:string;stored_samples_by_source_hour?:number[]} | undefined;
+  let detailCoverage: ActivityHourCounts & {scope:string;stored_samples:number;possible_or_exact_matches:number;returned_samples:number;
+    reduced:boolean;selection:string} | undefined;
   const heart = row.category==='heart_rate' ? projectHeartRates(row) : undefined;
   for (const field of fields) {
     let value: unknown;

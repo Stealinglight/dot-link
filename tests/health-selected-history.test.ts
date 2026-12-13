@@ -99,24 +99,50 @@ test('activity coverage distinguishes the last observation from daily completene
   assert.equal('activity_metrics' in f.read(['sleep_score']),false);
 });
 
-test('hourly evidence keeps gaps visible before detail reduction and respects selected history bounds', async t => {
+test('hourly evidence retains short movement omitted from the excerpt and respects selected history bounds', async t => {
   const start=Date.parse('2026-11-15T08:00:00+02:00');
   const samples=[...Array.from({length:120},(_,i)=>({
-    timestamp:`2026-11-15T08:0${Math.floor(i/60)}:${String(i%60).padStart(2,'0')}+02:00`,zone:'LIGHT',
+    timestamp:`2026-11-15T08:0${Math.floor(i/60)}:${String(i%60).padStart(2,'0')}+02:00`,zone:i===4?'VIGOROUS':'LIGHT',
   })),{timestamp:'2026-11-15T10:00:00+02:00',zone:'MODERATE'}];
   const f=await fixture(t,[act('2026-11-15T00:00:00+02:00',{samples:{activity_zones:{samples}}})]);
   const current=f.context.read({categories:['activity']});
   assert.ok('observations' in current);
   const row=current.observations[0];
   assert.equal(row.activity_zone_samples?.length,96);
+  assert.ok(!row.activity_zone_samples?.some(sample=>sample.zone==='VIGOROUS'));
   const counts=Array(24).fill(0);
   counts[8]=120;
   counts[10]=1;
+  const zones={8:{LIGHT:119,VIGOROUS:1},10:{MODERATE:1}};
   assert.deepEqual(row.activity_zone_coverage?.stored_samples_by_source_hour,counts);
+  assert.deepEqual(row.activity_zone_coverage?.zone_counts_by_source_hour,zones);
   const detail=(end:number)=>f.read(['activity_zone_samples'],start,end).entries[0].sample_coverage!;
   assert.deepEqual(detail(now).stored_samples_by_source_hour,counts);
+  assert.deepEqual(detail(now).zone_counts_by_source_hour,zones);
   counts[10]=0;
   assert.deepEqual(detail(start+2*hour).stored_samples_by_source_hour,counts);
+  assert.deepEqual(detail(start+2*hour).zone_counts_by_source_hour,{8:zones[8]});
+  assert.equal('sample_coverage' in f.read(['activity_zone_sample_count']).entries[0],false);
+});
+
+test('hourly activity summaries omit thinned storage and samples from another source date', async t => {
+  const samples=Array.from({length:2501},(_,i)=>({timestamp:iso(now-hour+i*1000),zone:'SEDENTARY'}));
+  const dense=act('2026-11-15T00:00:00Z',{samples:{activity_zones:{samples}}});
+  const mixed=act('2026-11-14T00:00:00Z',{samples:{activity_zones:{samples:[
+    {timestamp:'2026-11-14T11:00:00',zone:'LIGHT'},
+  ]}}});
+  mixed.activity_zone_samples!.push({time:'2026-11-15T11:00:00',zone:'MODERATE'});
+  const f=await fixture(t,[dense,mixed]);
+  const current=f.context.read({categories:['activity'],hours:48});
+  assert.ok('observations' in current);
+  const history=f.read(['activity_zone_samples']);
+  assert.equal(current.observations.length,2);
+  assert.equal(history.entries.length,2);
+  for (const coverage of [...current.observations.map(row=>row.activity_zone_coverage),...history.entries.map(row=>row.sample_coverage)]) {
+    assert.ok(coverage);
+    assert.equal('stored_samples_by_source_hour' in coverage,false);
+    assert.equal('zone_counts_by_source_hour' in coverage,false);
+  }
 });
 
 test('current and selected sleep reads distinguish recorded windows from zero or missing stages', async t => {
@@ -180,6 +206,7 @@ test('activity samples with offsets match exact interval edges; unknown source t
   const f=await fixture(t,[activity],()=>{calls++;return {evidence:{status:'unavailable'}};});
   const morning=f.read(['activity_zone_samples'],start,start+60_000);
   assert.deepEqual(morning.entries[0].fields.activity_zone_samples,[{time:day+'T01:00:00+01:00',zone:'LIGHT'},{time:day+'T03:00:00',zone:'SLEEP'}]);
+  assert.deepEqual(morning.entries[0].sample_coverage!.zone_counts_by_source_hour,{1:{LIGHT:1},3:{SLEEP:1}});
   assert.equal(morning.entries[0].sample_coverage!.possible_or_exact_matches,2);assert.equal(calls,1);
   const evening=f.read(['activity_zone_samples'],start+18*hour,start+19*hour);
   assert.deepEqual(evening.entries[0].fields.activity_zone_samples,[{time:day+'T18:00:00Z',zone:'MODERATE'}]);assert.equal(calls,1);

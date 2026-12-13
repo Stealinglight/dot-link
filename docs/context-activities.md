@@ -475,15 +475,39 @@ Enabling health sharing in Even requests `health.updated` reception from the exi
 Dot through the same owner-control mechanism as other sharing choices. If the
 host accepted the request and registration is still pending, restarting the Mac
 relay keeps the same request. Ordinary conversation can continue while it is pending.
-The event contains an opaque update identifier, not health values. Acquisition only notifies
-normalized changes. Dot decides whether the new evidence makes a brief check-in
-more useful now than later. Routine exercise, weak evidence and a change already
-mentioned can stay quiet. Dot is instructed to omit raw health values from the
-entire unsolicited message, which may be visible on G2. The relay forwards the
-chosen text. No second user-managed subscription switch is introduced.
+An acquisition event carries an opaque `update_id` and `changed_categories`
+for retained records added or revised in that poll. Retrieval time alone does
+not count. An empty list means no new or revised observation. A subscription
+snapshot or older relay can omit the list. The hint contains no measurements
+and says nothing about when a change happened or whether it matters.
 
-Health-derived G2 output uses `respond_to_health` and the returned short-lived read
-receipt. The response rechecks consent, owner authorization, revision and expiry.
+Start with the category most likely to help now. In ordinary conversation,
+start from the person's goal even if no event arrived. Add another source only
+when it could change the interpretation, timing or options. Compare like
+periods with the person's own pattern. A single category may suffice. Check
+whether the person has a choice to make or a brief enquiry would itself help.
+Respect their account, preferences, current decision and requests for quiet.
+Check `get_recent_announcements` for repeats across updates. A new sync ID
+alone gives no new reason to speak. Dot judges relevance across updates.
+The relay stores no fatigue score or standing preference about interruptions.
+
+For instance, before mentioning a sustained difference in recorded heart rate,
+check multiple aligned readings, coverage and comparable activity. When
+available, `zone_counts_by_source_hour` counts each observed activity class
+before reducing the returned sample detail. Check the source day and clock.
+A count in one hour cannot pinpoint a shorter interval. Include earlier starts
+when checking exercise durations for overlap. Missing movement data cannot
+establish rest. Leave ordinary variation, unexplained gaps, stale records and
+exercise-related rises alone. This is retrospective context only.
+
+After a read for `health.updated`, use `respond_to_context` with the original
+`update_id` as `activity_id` and all contributing receipts, including for a
+health-only decision. Choose `silent` when an interruption would add little.
+Otherwise combine related observations into one short message without raw
+health values. The health-only `respond_to_health` route remains compatible.
+Both routes recheck consent, owner authorization, revision and expiry and
+share a decision for the same Polar update. An independent activity uses its
+own occurrence ID. A new question can still use the same observations.
 Question answers include `utterance_id`. OFF/deletion/account change invalidates
 receipts. Identical retries are idempotent; silence cannot be changed to speech using
 the same receipt. The existing history-answer restriction still applies when recent

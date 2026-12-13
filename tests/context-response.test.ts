@@ -8,6 +8,7 @@ import {Bridge} from '../server/bridge.ts';
 import {LocationContext} from '../server/location.ts';
 import {LocationHistoryStore} from '../server/history/store.ts';
 import {HealthContext} from '../server/health/context.ts';
+import {PolarAPI} from '../server/health/polar.ts';
 import {HealthVault} from '../server/health/vault.ts';
 import {normalize} from '../server/health/data.ts';
 import {WeatherContext, WEATHER_TERMS} from '../server/weather/context.ts';
@@ -25,9 +26,11 @@ const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 async function fixture(t: TestContext, conversationTtlMs?: number, route = false) {
   const dir = mkdtempSync(join(tmpdir(), 'combined-context-'));
   let now = NOW, authorized = true, block: Promise<void> | undefined, unblock = () => {}, sequence = 0;
+  const polarUpdates: string[] = [];
   const sender = new WebhookSender(async (_url, raw) => {
     const p = JSON.parse(raw);
     if (p.type === 'verification') return {status: 200, body: JSON.stringify({challenge: p.challenge})};
+    if (p.name === 'health.updated') polarUpdates.push(p.data.update_id);
     await block; return {status: 202, body: '{}'};
   });
   const routing = route ? new DeliveryRouting(join(dir, 'handoffs.json'), new G2DeliveryAvailability(() => false, undefined, 10, 25),
@@ -44,8 +47,10 @@ async function fixture(t: TestContext, conversationTtlMs?: number, route = false
   new HealthVault(path).write(key, {version: 1, enabled: true, owner, deletedBefore: 0, profileDeleted: false,
     connection: {clientId: 'fixture', clientSecret: 'fixture', accessToken: 'fixture', userId: 1, expiresAt: NOW + 86400_000},
     observations: normalize('heart_rate', [{date: '2026-11-14', heart_rate_samples: [{sample_time: '09:00:00', heart_rate: 60}]}], now)});
-  const health = new HealthContext(path, {key: async () => Buffer.from(key), now: () => now,
-    ownerAuthorized: () => authorized, ownerRevoked: () => !authorized, sender, hosts: [],
+  const api = new PolarAPI();
+  api.collect = async () => ({observations: []});
+  const health = new HealthContext(path, {api, key: async () => Buffer.from(key), now: () => now,
+    ownerAuthorized: () => authorized, ownerRevoked: () => !authorized, sender, hosts: ['callback.example.test'],
     phoneTime: (dates, id) => history.readPhoneTime(dates, id), announce: bridge.sendMessage.bind(bridge)});
   await health.setup({action: 'status'});
   const weather = new WeatherContext(join(dir, 'weather.json'), {cancel() {}, close() {}, query: async point => ({
@@ -76,6 +81,15 @@ async function fixture(t: TestContext, conversationTtlMs?: number, route = false
     health_read_ids: [(health.read({categories: ['heart_rate']}) as any).read_id],
     history_context_ids: [(history.read() as any).history_context_id]});
   return {bridge, location, history, health, weather, question, call, receipts, healthControl, historyControl, weatherControl, stop, update,
+    async polarUpdate() {
+      const previous = polarUpdates.length;
+      await health.subscribe({name: 'health.updated', arguments: {session_id: 'personal-g2'},
+        delivery: {mode: 'webhook', url: 'https://callback.example.test/polar', secret: 'whsec_' + randomBytes(32).toString('base64')}});
+      assert.equal(polarUpdates.length, previous + 1);
+      return polarUpdates.at(-1)!;
+    },
+    stopPolarUpdates: () => health.unsubscribe({name: 'health.updated', arguments: {session_id: 'personal-g2'},
+      delivery: {mode: 'webhook', url: 'https://callback.example.test/polar'}}),
     advance(ms: number) {now += ms;}, revoke() {authorized = false;},
     async holdBridge() {block = new Promise<void>(resolve => {unblock = resolve;}); const pending = bridge.submit({id: randomUUID(), text: 'Queue barrier'}); await settle(); return {pending, release() {unblock(); block = undefined;}};},
     restartLocation() {stop(); sharing = randomUUID(); start(); update();},
@@ -419,6 +433,41 @@ for (const firstRoute of ['respond_to_context', 'respond_to_location']) {
 }
 
 for (const firstRoute of ['respond_to_context', 'respond_to_health']) {
+  test(`${firstRoute} decides a Polar update once across fresh live and history reads`, async t => {
+    const f = await fixture(t);
+    const activity_id = await f.polarUpdate();
+    const fresh = () => {
+      const read = f.health.read({categories: ['heart_rate']});
+      assert.ok('read_id' in read);
+      return read.read_id;
+    };
+    const history = (await f.call('get_factor_history', {start_at: '2026-11-14T08:00:00Z', end_at: '2026-11-14T10:00:00Z',
+      fields: {polar: ['samples']}})).result.structuredContent.sources.polar;
+    assert.ok(history.entries.length);
+    const single = {read_id: fresh(), disposition: 'announce', text: 'A timely check-in.'};
+    const combined = {activity_id, ...history.response_context.arguments, context_id: f.location.read().context!.context_id,
+      disposition: 'announce', text: 'A check-in with place context.'};
+    const first = firstRoute === 'respond_to_health' ? single : combined;
+    const hold = await f.holdBridge();
+    const pending = f.call(firstRoute, first);
+    await settle();
+    const duplicate = first === single ? f.call('respond_to_context', combined) : f.call('respond_to_health', single);
+    await settle(); hold.release(); await hold.pending;
+    const sent = await pending;
+    assert.equal(sent.result.structuredContent.stored_for_g2, true);
+    assert.deepEqual(await f.call(firstRoute, first), sent);
+    assert.equal((await duplicate).error.data.reason, 'context_decision_conflict');
+    f.advance(301_000);
+    assert.equal((await f.call('respond_to_health', {...single, read_id: fresh()})).error.data.reason, 'context_decision_conflict');
+    assert.equal((await f.call('respond_to_context', {health_read_ids: [fresh()], disposition: 'announce', text: single.text})).error.data.reason, 'context_decision_conflict');
+    assert.equal(f.bridge.outboundHistory().length, 1);
+    const answer = await f.call('respond_to_health', {...single, read_id: fresh(), utterance_id: f.question, text: 'Requested detail.'});
+    assert.equal(answer.result.structuredContent.stored_for_g2, true);
+    assert.equal(f.bridge.history().find(q => q.id === f.question)?.reply, 'Requested detail.');
+    const other = await f.call('respond_to_context', {activity_id: 'independent-activity', health_read_ids: [fresh()],
+      disposition: 'announce', text: 'A separate plan changed.'});
+    assert.equal(other.result.structuredContent.stored_for_g2, true);
+  });
   test(`${firstRoute} owns the health read across silence and route changes`, async t => {
     const f = await fixture(t), read = (f.health.read({categories: ['sleep']}) as any).read_id;
     const args = (route: string) => route === 'respond_to_health' ? {read_id: read} : {health_read_ids: [read]};
@@ -444,6 +493,75 @@ for (const firstRoute of ['respond_to_context', 'respond_to_health']) {
     assert.equal(f.bridge.outboundHistory().length, 0);
   });
 }
+
+test('a silent Polar update cannot be reversed by a fresh read', async t => {
+  const f = await fixture(t);
+  const activity_id = await f.polarUpdate();
+  const first = await f.call('respond_to_health', {read_id: f.receipts().health_read_ids[0], disposition: 'silent'});
+  assert.equal(first.result.structuredContent.disposition, 'silent');
+  const again = await f.call('respond_to_context', {activity_id, ...f.receipts(), disposition: 'announce', text: 'Unwanted repeat.'});
+  assert.equal(again.error.data.reason, 'context_decision_conflict');
+  assert.deepEqual(f.bridge.outboundHistory(), []);
+});
+
+test('a superseded Polar event cannot use newer evidence or omit the health guard', async t => {
+  const f = await fixture(t);
+  const old = await f.polarUpdate();
+  assert.match(old, /^health_[0-9a-f-]{36}$/);
+  await f.healthControl('disable');
+  await f.healthControl('enable'); await settle();
+  const current = await f.polarUpdate();
+  assert.notEqual(current, old);
+  const {context_id, health_read_ids} = f.receipts();
+  const attempt = {activity_id: old, disposition: 'announce', text: 'A check-in.'};
+  assert.equal((await f.call('respond_to_context', {...attempt, health_read_ids})).error.data.reason, 'health_access_changed');
+  assert.equal((await f.call('respond_to_context', {...attempt, context_id})).error.data.reason, 'invalid_arguments');
+  assert.deepEqual(f.bridge.outboundHistory(), []);
+  const accepted = await f.call('respond_to_context', {...attempt, activity_id: current, health_read_ids});
+  assert.equal(accepted.result.structuredContent.stored_for_g2, true);
+});
+
+test('stopping Polar updates fences a queued check-in without stopping ordinary advice', async t => {
+  const f = await fixture(t);
+  const activity_id = await f.polarUpdate();
+  const {health_read_ids} = f.receipts();
+  const hold = await f.holdBridge();
+  const pending = f.call('respond_to_context', {activity_id, health_read_ids, disposition: 'announce', text: 'Late check-in.'});
+  await settle(); await f.stopPolarUpdates();
+  hold.release(); await hold.pending;
+  assert.equal((await pending).error.data.reason, 'health_access_changed');
+  const data = {read_id: health_read_ids[0], disposition: 'announce', text: 'A suggestion.'};
+  assert.equal((await f.call('respond_to_health', data)).error.data.reason, 'health_access_changed');
+  const answer = await f.call('respond_to_health', {...data, utterance_id: f.question});
+  assert.equal(answer.result.structuredContent.stored_for_g2, true);
+  assert.deepEqual(f.bridge.outboundHistory(), []);
+});
+
+test('stopping Polar updates cancels a previously reserved chat handoff even after renewal', async t => {
+  const f = await fixture(t, undefined, true);
+  await f.polarUpdate();
+  const p = {read_id: f.receipts().health_read_ids[0], disposition: 'announce', text: 'Late check-in.'};
+  const response = await f.call('respond_to_health', p);
+  await f.stopPolarUpdates(); await f.polarUpdate();
+  assert.equal((await f.call('respond_to_health', p)).error.data.reason, 'health_access_changed');
+  const attempt = await f.call('claim_owner_chat_delivery', {receipt: response.result.structuredContent.receipt});
+  assert.equal(attempt.error.data.reason, 'health_access_changed');
+});
+
+test('one Polar update grants only one guarded owner-chat handoff', async t => {
+  const f = await fixture(t, undefined, true);
+  const first = {read_id: f.receipts().health_read_ids[0], disposition: 'announce', text: 'One check-in.'};
+  const send = async () => (await f.call('respond_to_health', first)).result.structuredContent;
+  const reply = await send();
+  assert.equal(reply.action, 'claim_owner_chat_delivery');
+  assert.equal((await send()).receipt, reply.receipt);
+  const second = await f.call('respond_to_health', {...first, read_id: f.receipts().health_read_ids[0]});
+  assert.equal(second.error.data.reason, 'context_decision_conflict');
+  const claim = await f.call('claim_owner_chat_delivery', {receipt: reply.receipt});
+  assert.equal(claim.result.structuredContent.action, 'send_once_in_existing_owner_chat');
+  assert.equal((await send()).action, 'do_not_resend');
+  assert.deepEqual(f.bridge.outboundHistory(owner), []);
+});
 
 test('combined decisions reserve every used health read, not just the first', async t => {
   const f = await fixture(t), reads = ['sleep', 'activity'].map(category => (f.health.read({categories: [category]}) as any).read_id);

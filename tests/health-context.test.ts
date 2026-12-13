@@ -157,7 +157,7 @@ test('Polar acquisition hints target changed categories without exposing measure
  assert.equal(f.sent(),0);
 });
 
-test('unacknowledged Polar categories follow the next poll only until delivery or stop',async t=>{
+test('unacknowledged Polar categories follow the next poll or renewal only until delivery or stop',async t=>{
  t.mock.timers.enable({apis:['setTimeout']});
  const events:{update_id:string;changed_categories?:string[]}[]=[];
  let status:number|Promise<number>=204;
@@ -185,10 +185,19 @@ test('unacknowledged Polar categories follow the next poll only until delivery o
  for(const delay of [4000,8000]){t.mock.timers.tick(delay);await settle();}
  assert.deepEqual(events.slice(1).map(e=>e.changed_categories),[['recovery'],['recovery'],['recovery']]);
  assert.equal(new Set(events.slice(1).map(e=>e.update_id)).size,1);
+ const missed=events.at(-1)!;
  status=202;
- await subscribe(); // A successful renewal snapshot does not acknowledge the lost hint.
+ await subscribe(); // Renew before the next poll. Reuse the original decision ID.
+ await settle();
+ assert.deepEqual(events.at(-1),missed);
+ await subscribe();
  assert.equal('changed_categories' in events.at(-1)!,false);
  await poll(activity(1200));
+ assert.deepEqual(events.at(-1)!.changed_categories,['activity']);
+ status=400;
+ await poll(recovery(64));
+ status=202;
+ await poll(activity(1250));
  assert.deepEqual(events.at(-1)!.changed_categories,['activity','recovery']);
  await poll(activity(1300));
  assert.deepEqual(events.at(-1)!.changed_categories,['activity']);

@@ -516,10 +516,13 @@ export class HealthContext {
     const sub=this.active(),revision=this.revision,generation=this.generation;
     if(!sub||!this.usable()||this.lastEvent===revision||(!this.state.observations.length&&!this.state.profile))return;
     this.lastEvent=revision;const eventId=`evt_${revision}`;
-    // A later poll can supersede a failed event. Keep only names of retained
-    // categories in memory. A subscription snapshot neither sends nor clears them.
-    const hint=changedCategories && categories.filter(category=>changedCategories.includes(category) ||
-      (this.pendingCategories.includes(category) && this.state.observations.some(row=>row.category===category)));
+    // A renewal may be the first successful delivery after a missed poll.
+    // Omit the hint on ordinary snapshots. Each send owns an immutable list
+    // so an older acknowledgement cannot discard a newer update.
+    const hint=changedCategories || this.pendingCategories.length
+      ? categories.filter(category=>changedCategories?.includes(category) ||
+        (this.pendingCategories.includes(category) && this.state.observations.some(row=>row.category===category)))
+      : undefined;
     if(hint)this.pendingCategories=hint;
     const data={session_id:SESSION,update_id:revision,...(hint && {changed_categories:hint})};
     const send=async(attempt:number)=>{if(!this.usable()||generation!==this.generation||revision!==this.revision||this.active()!==sub)return;

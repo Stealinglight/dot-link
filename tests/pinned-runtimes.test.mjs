@@ -204,7 +204,7 @@ test('an assessed advisory is shown but no longer keeps the tracking issue open 
   assert.deepEqual(quiet.assessed.map(a => [a.id, a.record]), [['GHSA-2222-3333-4444', 'https://github.com/YusukeIt0/dot-link/issues/442']]);
   const quietReport = renderIssue([quiet], '2026-11-30');
   assert.equal(quietReport.actionable, 0);
-  assert.match(quietReport.body, /\| Sparkle \| 2\.10\.1 \| 2\.10\.1 \| no \(1 assessed\) \|/);
+  assert.match(quietReport.body, /\| Sparkle \| 2\.10\.1 \| 2\.10\.1 \| no advisory \(1 assessed\) \|/);
   assert.deepEqual(decide({ number: 442, body: 'old' }, quietReport), { action: 'close', number: 442 });
   assert.equal(materiallyActionable(reviewState([quiet])), false);
   // The assessment matches one advisory for one runtime: a new advisory, or the same ID on another runtime, still reports.
@@ -232,4 +232,13 @@ test('an advisory without a newer release asks for an assessment, not a version 
   assert.match(both.body, /Update available: 2\.10\.0 → 2\.10\.1/);
   assert.match(both.body, /Next action: prepare a PR that updates the version/);
   assert.doesNotMatch(both.body, /no newer release exists/);
+});
+
+test('the Security column says what was checked, so "no" cannot read as "no security content" (#636)', () => {
+  const node = { id: 'node', name: 'Node.js 26', pinned: 'v26.15.0', latest: 'v26.15.0', outdated: false, security: false, findings: [], link: 'x' };
+  const tunnel = { id: 'tunnel', name: 'tunnel-client', pinned: 'v0.0.22', latest: 'v0.0.23', outdated: true, security: false, advisories: [], findings: [], link: 'x', integrity: 'pins' };
+  const { body } = renderIssue([node, tunnel], '2026-12-15');
+  assert.match(body, /\| Node\.js 26 \| v26\.15\.0 \| v26\.15\.0 \| no \|/);
+  assert.match(body, /\| tunnel-client \| v0\.0\.22 \| v0\.0\.23 \(newer\) \| no advisory \|/);
+  assert.match(body, /Release notes are not read/);
 });

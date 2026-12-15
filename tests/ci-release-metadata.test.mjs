@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {generateKeyPairSync, sign, createHash} from 'node:crypto';
 import {macAppcast} from '../scripts/lib/mac-appcast.mjs';
-import {parseFeed, checkFeedIdentity, checkArtifact} from '../scripts/check-release-metadata.mjs';
+import {parseFeed, checkFeedIdentity, checkArtifact, releaseRequest, releaseFailure} from '../scripts/check-release-metadata.mjs';
 
 const {privateKey, publicKey} = generateKeyPairSync('ed25519');
 const rawKey = publicKey.export({format: 'der', type: 'spki'}).subarray(-32).toString('base64');
@@ -46,4 +46,18 @@ test('identity, notes, release status, length, hash and archive signatures are r
   assert.throws(() => checkArtifact(Buffer.from('changed'), feed, asset, rawKey));
   assert.throws(() => checkArtifact(artifact, feed, {...asset, digest: 'sha256:'+'0'.repeat(64)}, rawKey));
   assert.throws(() => checkArtifact(artifact, {...feed, signature: signature(Buffer.from('other'))}, asset, rawKey));
+});
+
+test('only the GitHub API metadata lookup is authenticated; the public archive stays anonymous (#641)', () => {
+  const api = 'https://api.github.com/repos/YusukeIt0/dot-link/releases/tags/mac-v1.2.3-100';
+  const archive = `https://github.com/YusukeIt0/dot-link-app/releases/download/${tag}/${name}`;
+  const env = {GH_TOKEN: 'ghs_example'};
+  assert.deepEqual(releaseRequest(api, env), {headers: {Authorization: 'Bearer ghs_example', Accept: 'application/vnd.github+json'}, redirect: 'error'});
+  assert.deepEqual(releaseRequest(archive, env), {});
+  assert.deepEqual(releaseRequest('https://api.github.com.example.test/x', env), {});
+  assert.deepEqual(releaseRequest(api, {}), {});
+  assert.deepEqual(releaseRequest(api, {GH_TOKEN: '  '}), {});
+  const response = (status, remaining) => ({status, headers: new Headers(remaining === undefined ? {} : {'x-ratelimit-remaining': remaining})});
+  assert.equal(releaseFailure(response(403, '0'), false), 'Public release request failed (403, rate limit remaining 0)');
+  assert.equal(releaseFailure(response(404), true), 'Authenticated release request failed (404)');
 });

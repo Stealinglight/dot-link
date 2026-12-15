@@ -137,7 +137,7 @@ export function renderIssue(rows, checkedAt) {
     const security = `${row.security === null ? 'unknown' : row.security ? 'yes' : none}${assessed}`;
     lines.push(`| ${cell(row.name)} | ${cell(row.pinned)}${npm} | ${cell(row.latest)}${row.outdated ? ' (newer)' : ''} | ${security} | [release](${row.link}) |`);
   }
-  lines.push('', 'Security: for Node.js, whether a newer release on the pinned line is marked as a security release; for the others, whether a GitHub security advisory was published after the pinned release. Release notes are not read, so read them before setting priority: a release can fix security issues without an advisory.');
+  lines.push('', 'Security: for Node.js, whether a newer release on the pinned line is marked as a security release; for the others, whether a GitHub security advisory was published after the pinned release (at any time if the pinned tag has no GitHub release). Release notes are not read, so read them before setting priority: a release can fix security issues without an advisory.');
   for (const row of actionable) {
     lines.push('', `### ${row.name}`);
     if (row.outdated) lines.push(`- Update available: ${row.pinned} → ${row.latest}.`);

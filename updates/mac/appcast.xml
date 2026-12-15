@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.8</title><sparkle:version>155</sparkle:version><sparkle:shortVersionString>0.6.8</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Dot can use changes in the Polar records you already share to tailor everyday suggestions to your plans. No extra setup is needed.
-- When something changes from your usual pattern, Dot can check in once if it would help. You can ask Dot for quiet at any time.
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.8-155/Dot-Link-0.6.8-155-arm64.zip" sparkle:installationType="application" sparkle:edSignature="wfMyWqIIZVIRSX6Fpq/kWRTnxmPQ+4rK5NylkUosDV8qDi/m9xZbonnXL3O9EDcDeBkreNbUisnOSn0dTOEOBw==" length="70187179" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: 0uLkWPha8S0cSdiTZ0xT80kFQTBurbJKU0XCTwLLL4pxBytx6ggcJOZOhJeSOYAQVSKjH1uiW9jp5CmLwRmmCQ==
-length: 1291
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.9</title><sparkle:version>156</sparkle:version><sparkle:shortVersionString>0.6.9</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Includes the latest security fixes for the built-in runtime, the update component and the Dot connection. No setup changes are needed.
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.9-156/Dot-Link-0.6.9-156-arm64.zip" sparkle:installationType="application" sparkle:edSignature="UMS2CR7WxvsLLHFYFhEdigQWydqvG9kF1wlpRAFD0ZDaBa3dlZkN0HRmk6EV9gJXrn9GypL6J9P+Xhxlr95xCQ==" length="70265988" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: QWO86xvoSzcIEisoxHtwpcEOQDKIUTBbdhCGwP4jgUfym7QmHTyw+bVTmO2hAHWPI99sMZWRrsoVsD5PmWfFBw==
+length: 1166
 -->

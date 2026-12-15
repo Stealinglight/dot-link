@@ -63,9 +63,26 @@ export function checkFeedIdentity(feed, app, config, release) {
   return asset;
 }
 
+// Only the GitHub REST metadata lookup carries GH_TOKEN (CI provides it): unauthenticated calls
+// share a 60-per-hour limit per runner IP (#641). The archive download stays anonymous, because
+// it proves what an installed app can fetch, and the token never follows a redirect.
+export function releaseRequest(url, env = process.env) {
+  const token = env.GH_TOKEN?.trim();
+  if (token && new URL(url).origin === 'https://api.github.com') {
+    return {headers: {Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json'}, redirect: 'error'};
+  }
+  return {};
+}
+
+export function releaseFailure(response, authenticated) {
+  const remaining = response.headers.get('x-ratelimit-remaining');
+  return `${authenticated ? 'Authenticated' : 'Public'} release request failed (${response.status}${remaining === null ? '' : `, rate limit remaining ${remaining}`})`;
+}
+
 async function fetchBytes(url, limit) {
-  const response = await fetch(url, {signal: AbortSignal.timeout(60_000)});
-  assert.ok(response.ok, `Public release request failed (${response.status})`);
+  const options = releaseRequest(url);
+  const response = await fetch(url, {...options, signal: AbortSignal.timeout(60_000)});
+  assert.ok(response.ok, releaseFailure(response, Boolean(options.headers)));
   assert.equal(new URL(response.url).protocol, 'https:');
   const chunks = []; let size = 0;
   for await (const chunk of response.body) {

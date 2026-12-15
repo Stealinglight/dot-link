@@ -512,8 +512,12 @@ back to a broader suite and call that success. The direct plist/feed checks are
 new CI coverage, not assertions that the old product suite verified release files.
 Feed network failure fails validation; it is not evidence of an invalid signature.
 The release-metadata lookup on `api.github.com` uses the workflow's read-only
-`GH_TOKEN` when it is set (CI) and refuses redirects; without it (local runs) the
-lookup is anonymous and shares GitHub's unauthenticated rate limit (#641). The
+`GH_TOKEN` when it is set and refuses redirects (#641). CI sets it only in the
+bounded validation step, which runs the feed check for a feed-only release PR.
+The full product validation step runs every test and dependency, so it gets no
+token: a PR that changes the feed together with runtime or protected files, and
+local runs, look up release metadata anonymously and share GitHub's
+unauthenticated rate limit. The
 public archive download is always anonymous, so it proves what an installed app
 can fetch. A failure message says whether the request was authenticated and shows
 the remaining rate limit when GitHub reports it. A rate limit or transient network

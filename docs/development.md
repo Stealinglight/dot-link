@@ -325,7 +325,7 @@ For a cohesive change split into substantial dependent steps, track the outcome 
 
 Automated review executes helpers from trusted main. A child review pins its target branch and commit and supplies the exact main-to-base delta as read-only context before the PR diff. No reviewed base/head code is checked out or executed by the review job. Large base deltas stop preparation with a Needs a smaller scope result rather than silently omitting context. Moving the base or retargeting the PR invalidates the receipt. The child gate also verifies that the exact tested head contains the current parent commit (ahead or identical, with that parent as merge base). If the parent has advanced or a new target is not contained in the child, update the child and rerun CI/review. CI v2 must test the exact child head and freshly prove that it includes the current parent; its original dispatch base may differ. Legacy v1 CI must record the current parent ref/SHA. Branch push CI is pre-PR feedback and cannot certify integration. Neither version qualifies without its corresponding current-target proof.
 
-The normal gate remains `node scripts/check-review-before-merge.mjs <PR>` for main. For child integration, explicitly name the intended parent:
+The normal gate remains `node scripts/check-review-before-merge.mjs <PR>` for main; after a merge into main, `node scripts/check-main-after-merge.mjs <PR>` confirms the main CI result ([check after merging](ai-review.md#check-after-merging)). For child integration, explicitly name the intended parent:
 
 ```sh
 node scripts/check-review-before-merge.mjs <PR> --base refactor/even-state-coordination

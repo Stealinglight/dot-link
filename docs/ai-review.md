@@ -118,6 +118,24 @@ without a revision receipt require a fresh review. The check never merges or
 approves anything and does not make review a repository-wide required status.
 Maintainers still decide whether findings are acceptable.
 
+### Check after merging
+
+The pre-merge check cannot see the `Tests` run that the merge commit starts on
+`main`. After every merge into `main`, run:
+
+```sh
+node scripts/check-main-after-merge.mjs <PR-number> [--timeout-minutes N]
+```
+
+It waits (30 minutes by default) for the `push` run of `.github/workflows/ci.yml`
+on the merge commit and exits 0 only when that run and its required jobs succeeded.
+If a newer push to `main` cancelled the run, it checks the current `main` run
+instead, once it confirms that commit contains the merge. It lists failed jobs, and
+it reports earlier failed attempts of a rerun, so a retry does not hide the first
+failure (#643). Do not report a merge, release or task as complete until it passes;
+investigate a failure before rerunning. Like the pre-merge check, it never reruns,
+approves or changes anything.
+
 ## What to expect
 
 Review prose follows the original author's language, or their explicit language

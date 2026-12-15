@@ -132,9 +132,12 @@ export function renderIssue(rows, checkedAt) {
   for (const row of rows) {
     const npm = row.npm ? ` (npm ${row.npm.pinned} → ${row.npm.latest})` : '';
     const assessed = row.assessed?.length ? ` (${row.assessed.length} assessed)` : '';
-    const security = `${row.security === null ? 'unknown' : row.security ? 'yes' : 'no'}${assessed}`;
+    // Only Node.js has an upstream security-release flag; elsewhere 'no' means no published advisory.
+    const none = row.id === 'node' ? 'no' : 'no advisory';
+    const security = `${row.security === null ? 'unknown' : row.security ? 'yes' : none}${assessed}`;
     lines.push(`| ${cell(row.name)} | ${cell(row.pinned)}${npm} | ${cell(row.latest)}${row.outdated ? ' (newer)' : ''} | ${security} | [release](${row.link}) |`);
   }
+  lines.push('', 'Security: for Node.js, whether a newer release on the pinned line is marked as a security release; for the others, whether a GitHub security advisory was published after the pinned release (at any time if the pinned tag has no GitHub release). Release notes are not read, so read them before setting priority: a release can fix security issues without an advisory.');
   for (const row of actionable) {
     lines.push('', `### ${row.name}`);
     if (row.outdated) lines.push(`- Update available: ${row.pinned} → ${row.latest}.`);

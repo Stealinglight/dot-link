@@ -43,7 +43,9 @@ require reading the diff. See #274.
 
 Evidence must match the current PR revision. Missing, skipped, cancelled, failed
 or stale CI and review stay visible and never count as verification. Merging still
-uses `node scripts/check-review-before-merge.mjs <PR>`.
+uses `node scripts/check-review-before-merge.mjs <PR>`, and after the merge
+`node scripts/check-main-after-merge.mjs <PR>` must pass before the update is
+reported as done ([check after merging](ai-review.md#check-after-merging)).
 
 ## Repository settings
 

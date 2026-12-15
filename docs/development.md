@@ -8,7 +8,7 @@ minimum; the installer also checks the signed downloaded app before installing.
 Older installed apps remain in place on earlier macOS versions.
 
 Use a supported Node.js release with current security fixes. The packaged runtime
-and CI use 26.14.0, pinned in `scripts/mac-runtime-manifest.json`. The
+and CI use 26.15.0, pinned in `scripts/mac-runtime-manifest.json`. The
 `engines.node` value `>=22.18.0` is the native TypeScript execution compatibility
 floor, not a security guarantee. A higher lower bound alone would still admit
 vulnerable versions on other major lines. For the October 21, 2026 security
@@ -157,6 +157,8 @@ Question-linked outbound records add `utterance_id` and `initial_reply` fields. 
 
 The app uses one public update feed at `https://raw.githubusercontent.com/YusukeIt0/dot-link/main/updates/mac/appcast.xml`. Release ZIPs are downloaded from the public GitHub Releases repository configured by `downloadRepository` in `config/mac-update.json`. Users need no GitHub account, token, or development-channel setting.
 
+The app requires a signed feed (`SURequireSignedFeed`), verifies each update before extraction (`SUVerifyUpdateBeforeExtraction`) and refuses package (`.pkg`) updates (`SUAllowsPackageUpdates` set to NO), because Dot Link ships only app ZIP updates. Sparkle's optional `sparkle:bundleIdentifier` feed binding (`SURequireFeedBundleIdentifier`) is not enabled: it only protects products that share one update signing key, and Dot Link's key signs only this feed. Sparkle logs a warning about it at startup; the warning does not affect updates.
+
 ### Manual update behavior
 
 Startup resolves the running bundle's real filesystem path before configuring the
@@ -195,7 +197,7 @@ If preparation fails, **Retry update** reuses the verified installer while Dot L
 
 GUI preparation also arms a detached recovery process from the verified app backup before handing installation to Sparkle. It watches the original host process and the pinned Sparkle installer's `app.tripsurf.dotlink.mac-sparkle-updater` and `-sparkle-progress` launch jobs. Only after the host exits and both jobs disappear does it allow a short relaunch grace period, then reopen the verified installed app once if that same recovery journal remains and no app is running. Startup performs the existing recovery and preserves the previous running/paused state. Successful recovery or a changed journal ends the watcher. A live host, uncertain process state, or an installer still running never triggers fallback; observation expires after 15 minutes without changing the journal. Failure to arm the watcher rolls preparation back and retains the downloaded update for retry. This is an update-scoped process, not a persistent login service.
 
-When the live host takes over rollback, it cancels the watcher before recovery checks. Even if that recovery fails, a subsequent explicit Quit is respected. The job names and failure ordering come from the pinned [Sparkle 2.10.1 installer launcher](https://github.com/sparkle-project/Sparkle/blob/2.10.1/InstallerLauncher/SUInstallerLauncher.m) and [installer](https://github.com/sparkle-project/Sparkle/blob/2.10.1/Autoupdate/AppInstaller.m). Revalidate this integration when upgrading Sparkle. The watcher does not replace an absent or unverifiable installed app with its backup, and it does not race a stuck installer; the journal remains available for explicit recovery.
+When the live host takes over rollback, it cancels the watcher before recovery checks. Even if that recovery fails, a subsequent explicit Quit is respected. The job names and failure ordering come from the pinned [Sparkle 2.11.0 installer launcher](https://github.com/sparkle-project/Sparkle/blob/2.11.0/InstallerLauncher/SUInstallerLauncher.m) and [installer](https://github.com/sparkle-project/Sparkle/blob/2.11.0/Autoupdate/AppInstaller.m). Revalidate this integration when upgrading Sparkle. The watcher does not replace an absent or unverifiable installed app with its backup, and it does not race a stuck installer; the journal remains available for explicit recovery.
 
 For changes to this path, run `node --test tests/app-update.test.mjs tests/app-lifecycle.test.mjs tests/update-exit-recovery.test.mjs tests/update-host-restart.test.mjs` and `node scripts/test-mac-update-driver.mjs` (requires macOS AppKit access). These fixture checks do not establish physical update success. Before merge, test a configured Mac using a PR-commit build as the **starting updater** and a known signed target. An existing official release can be reused by giving the starting Beta a lower test-only build number; record this metadata override and leave the signed target/feed unchanged. Updating an old production app to the PR build still runs the old updater and does not validate this change.
 

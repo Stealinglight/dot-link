@@ -1,5 +1,5 @@
-OpenAI tunnel-client v0.0.22 (darwin/arm64)
-Go toolchain go1.27.4 and third-party Go modules linked into the shipped executable.
+OpenAI tunnel-client v0.0.23 (darwin/arm64)
+Go toolchain go1.27.5 and third-party Go modules linked into the shipped executable.
 The paths below identify files in the corresponding Go module archives (proxy.golang.org).
 Identical texts are printed once with all source paths.
 
@@ -2029,7 +2029,7 @@ golang.org/x/oauth2@v0.35.0/LICENSE
 golang.org/x/sync@v0.20.0/LICENSE
 golang.org/x/sys@v0.49.0/LICENSE
 golang.org/x/time@v0.15.0/LICENSE
-https://raw.githubusercontent.com/golang/go/go1.27.4/LICENSE
+https://raw.githubusercontent.com/golang/go/go1.27.5/LICENSE
 
 Copyright 2009 The Go Authors.
 

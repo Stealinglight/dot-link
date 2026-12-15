@@ -1,21 +1,4 @@
 {
   "version": 1,
-  "assessed": [
-    {
-      "runtime": "sparkle",
-      "id": "GHSA-gcjm-h3jh-p2vc",
-      "decision": "not-applicable",
-      "reason": "Affects only .pkg/.mpkg package updates. Dot Link ships application (.app) zip updates only, which Sparkle refuses to downgrade, and requires a signed feed. Recheck if Dot Link ever ships package updates.",
-      "record": "https://github.com/YusukeIt0/dot-link/issues/442",
-      "assessedAt": "2026-11-23"
-    },
-    {
-      "runtime": "sparkle",
-      "id": "GHSA-rw5q-p75w-q253",
-      "decision": "not-applicable",
-      "reason": "Affects only sandboxed host apps that use the installer launcher service (SUEnableInstallerLauncherService). The Dot Link app has no App Sandbox entitlement and does not set that key; checked in the formal 0.6.0 (146) app, the #578 Beta and the build script. Recheck if Dot Link ever adopts the App Sandbox or the installer launcher service.",
-      "record": "https://github.com/YusukeIt0/dot-link/issues/577",
-      "assessedAt": "2026-12-09"
-    }
-  ]
+  "assessed": []
 }

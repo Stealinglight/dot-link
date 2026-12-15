@@ -79,6 +79,8 @@ if(build.channel==='beta'){
 for(const [key,type,value] of [
  ['SUFeedURL','string',`https://raw.githubusercontent.com/${update.repository}/${update.branch}/${update.feedPath}`],
  ['SUPublicEDKey','string',update.publicKey],['SURequireSignedFeed','bool','YES'],['SUVerifyUpdateBeforeExtraction','bool','YES'],
+ // Dot Link ships only .app updates; refuse package (.pkg) updates outright (Sparkle 2.11, GHSA-gcjm-h3jh-p2vc).
+ ['SUAllowsPackageUpdates','bool','NO'],
  ['DotLinkAutomaticUpdatesEnabled','bool',update.automaticUpdatesEnabled === true ? 'YES' : 'NO'],
  ['SUEnableAutomaticChecks','bool',update.automaticUpdatesEnabled === true ? 'YES' : 'NO'],['SUAutomaticallyUpdate','bool','NO'],['SUScheduledCheckInterval','integer','21600'],
  ['DotLinkUpdateRepository','string',update.downloadRepository ?? update.repository]

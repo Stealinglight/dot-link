@@ -1,13 +1,13 @@
 {
   "node": {
-    "version": "v26.14.0",
-    "url": "https://nodejs.org/dist/v26.14.0/node-v26.14.0-darwin-arm64.tar.xz",
-    "sha256": "57b68150e469154b550b3c7cc37311c53daeeb8517641d601e40c53e4c8ce26a"
+    "version": "v26.15.0",
+    "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.xz",
+    "sha256": "301ba5407ac685098145d542eebcba79937595064d4b65a57a94321821c2cf1f"
   },
   "tunnel": {
-    "version": "v0.0.22",
-    "url": "https://github.com/openai/tunnel-client/releases/download/v0.0.22/tunnel-client-v0.0.22-darwin-arm64.zip",
-    "sha256": "85541db39120f94203903ee81dffc941d26b1d26b3106c4c0721f1e1d44f2d6a"
+    "version": "v0.0.23",
+    "url": "https://github.com/openai/tunnel-client/releases/download/v0.0.23/tunnel-client-v0.0.23-darwin-arm64.zip",
+    "sha256": "945de1baef2786169f61ea487e6ba5d97ceaa675fa4d4be6f96908eba70232e7"
   },
   "whisper": {
     "version": "v1.9.6",

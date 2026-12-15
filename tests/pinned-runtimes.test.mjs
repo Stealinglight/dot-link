@@ -169,9 +169,8 @@ test('only a missing release (404) for the pinned tag widens the advisory window
 });
 
 test('assessed advisories are recorded individually and invalid records fail loudly (#443)', () => {
-  const real = readAssessments();
-  const sparkleAdvisory = real.find(entry => entry.runtime === 'sparkle' && entry.id === 'GHSA-gcjm-h3jh-p2vc');
-  assert.equal(sparkleAdvisory?.record, 'https://github.com/YusukeIt0/dot-link/issues/442');
+  // The committed file must always parse; its entries are removed once a pin passes the advisory.
+  assert.ok(Array.isArray(readAssessments()));
   const entry = { runtime: 'sparkle', id: 'GHSA-gcjm-h3jh-p2vc', decision: 'not-applicable',
     reason: 'Affects only package updates; Dot Link ships app zip updates.', record: 'https://github.com/YusukeIt0/dot-link/issues/442', assessedAt: '2026-11-23' };
   const read = file => () => JSON.stringify(file);

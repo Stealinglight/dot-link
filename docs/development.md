@@ -453,8 +453,17 @@ Review evidence and the pre-merge check share `scripts/ci-evidence.mjs`: select 
 latest matching complete PR workflow and its latest attempt for the exact head,
 verify current-base inclusion for v2 (exact dispatch base for v1), and require all
 jobs to succeed. Never search backward for a passing run. Cancelled,
-skipped, missing and stale evidence holds integration. Unknown fork association
-also holds it. Update a child after its parent advances and rerun CI/review.
+skipped, missing and stale evidence holds integration. Update a child after its parent
+advances and rerun CI/review.
+
+When Actions returns an explicitly empty PR list for a fork targeting `main`,
+the check also reads GitHub's checks on the PR's latest commit. Both required
+jobs must match the same workflow run, check suite and attempt by ID. The v2
+receipt must match the PR and both current revisions. The check compares the
+two Git trees and holds changes under `.github/`, `scripts/` or `config/` on
+this path. A title alone cannot identify the run. Missing, conflicting or
+incomplete evidence keeps the merge on hold. Same-repository PRs still need
+the original Actions association.
 
 Tests use separate cancellation groups by PR/ref. Manual
 retries are isolated from ordinary runs so an old retry cannot cancel current

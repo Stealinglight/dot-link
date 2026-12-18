@@ -1,3 +1,4 @@
+import {forkEvidence, readPRChecks, verifyForkEvidence} from './fork-ci.mjs';
 import {readFileSync} from 'node:fs';
 // Read-only CI policy shared by review and both merge gates. Never execute artifacts.
 export const ciRepository = 'YusukeIt0/dot-link';
@@ -11,17 +12,26 @@ export function ciTarget(pr, base) {
     base: base?.sha || pr.base?.sha};
   if (!Number.isSafeInteger(target.number) || !sha(target.head) || !sha(target.base) ||
       !target.headRef || !target.headRepository || !target.baseRef) throw new Error('CI target is incomplete.');
+  if (target.headRepository !== ciRepository && pr.head.repo.fork === true && pr.base?.repo?.full_name === ciRepository) {
+    target.baseId = pr.base.repo.id;
+    target.forkId = pr.head.repo.id;
+  }
   return target;
 }
 
 export const ciReceipt = target => `CI v1 | pr=${target.number} | head=${target.head} | base=${target.base} | ref=${target.baseRef}`;
 export const ciHeadReceipt = target => ciReceipt(target).replace('CI v1', 'CI v2');
 const hasReceipt = run => /^CI v[12] \| pr=[1-9]\d* \| head=[a-f0-9]{40} \| base=[a-f0-9]{40} \| ref=\S+$/.test(run.display_title || '');
-function associatedCI(run, target) {
+function forkWithoutAssociation(run, target) {
+  return target.headRepository !== ciRepository && Array.isArray(run?.pull_requests) && run.pull_requests.length === 0;
+}
+function associatedCI(run, target, jobs, proof) {
   return run?.path === ciPath && run.repository?.full_name === ciRepository &&
     run.event === 'pull_request' && run.head_sha === target.head && run.head_branch === target.headRef &&
     run.head_repository?.full_name === target.headRepository &&
-    run.pull_requests?.some(p => p.number === target.number && p.head?.sha === target.head);
+    (forkWithoutAssociation(run, target)
+      ? run.display_title === ciHeadReceipt(target) && Array.isArray(jobs) && verifyForkEvidence(target, run, jobs, proof)
+      : run.pull_requests?.some(p => p.number === target.number && p.head?.sha === target.head));
 }
 export function headReceipt(run, target) {
   const prefix = `CI v2 | pr=${target.number} | head=${target.head} | base=`;
@@ -32,8 +42,8 @@ export function baseIncluded(target, comparison) {
   return ['ahead', 'identical'].includes(comparison?.status) &&
     comparison?.merge_base_commit?.sha === target.base;
 }
-export function matchesCI(run, target) {
-  return associatedCI(run, target) && (headReceipt(run, target) ||
+export function matchesCI(run, target, jobs, proof) {
+  return associatedCI(run, target, jobs, proof) && (headReceipt(run, target) ||
     run.display_title === ciReceipt(target) &&
     run.pull_requests.some(p => p.number === target.number && p.base?.ref === target.baseRef && p.base?.sha === target.base));
 }
@@ -46,13 +56,16 @@ export function selectCI(runs, target) {
     run.event === 'pull_request' && run.head_sha === target.head &&
     (!run.head_branch || run.head_branch === target.headRef) &&
     (!run.head_repository?.full_name || run.head_repository.full_name === target.headRepository) &&
-    (!run.pull_requests?.length || run.pull_requests.some(p => p.number === target.number)) &&
-    (!hasReceipt(run) || headReceipt(run, target) || run.display_title === ciReceipt(target)))
+    (target.headRepository !== ciRepository ||
+      ((!run.pull_requests?.length || run.pull_requests.some(p => p.number === target.number)) &&
+       (!hasReceipt(run) || headReceipt(run, target) || run.display_title === ciReceipt(target)))))
     .sort((a, b) => b.id - a.id || b.run_attempt - a.run_attempt)[0];
 }
 
-export function assertCI(target, run, jobs, comparison) {
-  if (!matchesCI(run, target) || (headReceipt(run, target) && !baseIncluded(target, comparison)) || !Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_attempt) ||
+export function assertCI(target, run, jobs, comparison, proof) {
+  const matched = matchesCI(run, target, jobs, proof);
+  if (!matched && forkWithoutAssociation(run, target)) throw new Error('Cannot verify fork PR association with the exact Tests run and jobs.');
+  if (!matched || (headReceipt(run, target) && !baseIncluded(target, comparison)) || !Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_attempt) ||
       run.run_attempt < 1 || run.status !== 'completed' || run.conclusion !== 'success' ||
       !Array.isArray(jobs) || jobs.some(j => j.status !== 'completed' || j.conclusion !== 'success') ||
       requiredCIJobs.some(name => jobs.filter(j => j.name === name).length !== 1)) {
@@ -60,7 +73,7 @@ export function assertCI(target, run, jobs, comparison) {
   }
 }
 
-export function collectCI(pr, base, api, pages) {
+export function collectCI(pr, base, api, pages, readChecks = readPRChecks) {
   const target = ciTarget(pr, base), runs = [];
   // Explicit pagination also bounds GitHub's 1,000-result filtered search limit.
   for (let page = 1; page <= 10; page++) {
@@ -75,16 +88,19 @@ export function collectCI(pr, base, api, pages) {
     if (!Array.isArray(p.jobs)) throw new Error('Invalid CI jobs response.');
     return p.jobs;
   }) : [];
+  const proof = forkWithoutAssociation(run, target) && run.conclusion === 'success' &&
+    run.display_title === ciHeadReceipt(target) ? forkEvidence(target, api, readChecks) : undefined;
   if (run) {
     const fresh = api(`actions/runs/${run.id}`);
     const identity = r => [r.id, r.run_attempt, r.status, r.conclusion, r.head_sha,
       r.head_branch, r.display_title, r.path, r.repository?.full_name, r.head_repository?.full_name,
-      matchesCI(r, target)];
+      r.repository?.id, r.head_repository?.id, r.workflow_id, r.check_suite_id,
+      forkWithoutAssociation(r, target), matchesCI(r, target, jobs, proof)];
     if (JSON.stringify(identity(run)) !== JSON.stringify(identity(fresh))) throw new Error('CI changed while collecting jobs.');
   }
   const comparison = headReceipt(run, target) ? api(`compare/${target.base}...${target.head}`) : undefined;
   let status = 'ready', reason = 'Current PR validation succeeded.';
-  try { assertCI(target, run, jobs, comparison); }
+  try { assertCI(target, run, jobs, comparison, proof); }
   catch (error) { status = 'held'; reason = run ? error.message : 'No PR CI matches the current head and base.'; }
-  return {target, run, jobs, comparison, status, reason};
+  return {target, run, jobs, comparison, proof, status, reason};
 }

@@ -101,6 +101,18 @@ may remain at `Reviewing`; the Actions run and summary remain authoritative.
 
 ### Maintainer check before merging
 
+For a fork PR, the repository owner must personally submit **Approve** on
+GitHub for the current head. The maintainer check reads the submitted reviews
+and checks the owner's account ID and login. A new commit, dismissal or later
+request for changes requires fresh approval. Approving a workflow run,
+posting acceptance evidence and passing CI do not grant merge permission.
+After approval, refresh the automated review with `/dotlink review` so that it
+includes the latest discussion. Never submit an approval on the owner's behalf.
+
+This is a maintainer-side check. It does not change GitHub branch protection,
+enforce who operates the owner's account or enable automatic merging.
+Same-repository PRs keep their existing procedure.
+
 Do not merge merely because the model job or required tests finished. Read the
 published findings and wait for the owning workflow, including `report`, to
 finish. Run the read-only check against the current PR:

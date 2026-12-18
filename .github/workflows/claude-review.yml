@@ -108,6 +108,7 @@ jobs:
       issues: read
       pull-requests: read
       actions: read
+      checks: read
     outputs:
       findings: ${{ steps.claude.outputs.structured_output }}
       prepared: ${{ steps.prepare.outputs.ready }}

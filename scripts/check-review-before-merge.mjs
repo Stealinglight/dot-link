@@ -1,7 +1,8 @@
 import {verifyIntegrationCoverage, wantsIntegration} from './integration-review.mjs';
 import {readIntegrationReceipt} from './integration-review-receipt.mjs';
 import {checksFailureOutput} from './check-output.mjs';
-import {collectCI, ciTarget, assertCI} from './ci-evidence.mjs';
+import {assertForkApproval} from './fork-approval.mjs';
+import {collectCI, ciTarget, assertCI, ciRepository} from './ci-evidence.mjs';
 // Read-only maintainer gate. Does not approve, merge, rerun, or change branch rules.
 import {execFileSync} from 'node:child_process';
 import {resolve} from 'node:path';
@@ -17,8 +18,9 @@ export function fingerprintPR(pr, main, comments, base, scope, feedback) {
   return hash(reviewInput(pr, pr, main, comments, base, scope, feedback));
 }
 
-export function assertReady({pr, main, base, scope, feedback, expectedBase = 'main', comments, receipt, run, jobs, checks, ciRun, ciJobs, ciComparison, baseComparison}) {
+export function assertReady({pr, main, base, scope, feedback, expectedBase = 'main', comments, receipt, run, jobs, checks, ciRun, ciJobs, ciComparison, ciProof, baseComparison, reviews}) {
   if (pr.state !== 'open' || pr.draft || pr.base?.ref !== expectedBase) throw new Error('PR must be open, ready and target the expected base.');
+  assertForkApproval(pr, reviews);
   if (expectedBase !== 'main' && (!base || base.ref !== expectedBase || !/^[a-f0-9]{40}$/.test(base.sha) ||
       receipt.base?.ref !== base.ref || receipt.base?.sha !== base.sha)) throw new Error('PR base changed or lacks a pinned review receipt.');
   if (expectedBase !== 'main' && (!['ahead', 'identical'].includes(baseComparison?.status) ||
@@ -31,7 +33,7 @@ export function assertReady({pr, main, base, scope, feedback, expectedBase = 'ma
   if (pr.mergeable !== true || pr.mergeable_state !== 'clean') throw new Error('GitHub has not confirmed the PR is cleanly mergeable.');
   assertReviewRun(receipt, run, jobs);
   if ((expectedBase === 'main' && !checks.length) || checks.some(x => x.bucket !== 'pass')) throw new Error('Required checks are missing, pending, or unsuccessful.');
-  assertCI(ciTarget(pr, base || {ref: 'main', sha: main}), ciRun, ciJobs, ciComparison);
+  assertCI(ciTarget(pr, base || {ref: 'main', sha: main}), ciRun, ciJobs, ciComparison, ciProof);
   return pr.head.sha;
 }
 
@@ -75,13 +77,22 @@ async function main() {
   }
   const priorReviews = collectPriorReviews(pr, comments, api, pages, readNode, botId);
   const scope = scopeRevision(comments, pr.head.sha, api, pages, priorReviews);
-  const feedback = reviewDiscussion(pr.number, path => gh(['api', `repos/${repository}/${path}`, '--paginate', '--slurp']).flat());
+  const reviewsPath = `pulls/${number}/reviews?per_page=100`;
+  const reviews = pages(reviewsPath);
+  const feedback = reviewDiscussion(pr.number, path => path === reviewsPath ? reviews : pages(path));
   if (JSON.stringify(receipt) !== JSON.stringify(latestReceipt(comments, botId))) throw new Error('Review ownership changed during this check.');
   const currentPR = api(`pulls/${number}`);
   if (currentPR.head.sha !== pr.head.sha || currentPR.base.ref !== pr.base.ref ||
       api('commits/main').sha !== mainSha ||
       api(`commits/${encodeURIComponent(expectedBase)}`).sha !== (base?.sha || mainSha)) throw new Error('PR head/base changed during verification.');
-  const head = assertReady({pr, main:mainSha, base, scope, feedback, expectedBase, comments, receipt, run, jobs, checks, ciRun, ciJobs, ciComparison, baseComparison});
+  if (pr.head.repo.full_name !== ciRepository) {
+    if (currentPR.head.repo?.id !== pr.head.repo.id || currentPR.head.ref !== pr.head.ref ||
+        JSON.stringify(pages(reviewsPath)) !== JSON.stringify(reviews)) {
+      throw new Error('Fork source or reviews changed during verification.');
+    }
+  }
+  const head = assertReady({pr: currentPR, reviews, ciProof: evidence.proof, main: mainSha, base, scope, feedback,
+    expectedBase, comments, receipt, run, jobs, checks, ciRun, ciJobs, ciComparison, baseComparison});
   console.log(`READY: PR #${number} targeting ${expectedBase}, head ${head}, review run ${receipt.runId}.`);
   console.log(`Read findings before deciding to merge. Use --match-head-commit ${head} when merging; repeat this check after any change.`);
 }

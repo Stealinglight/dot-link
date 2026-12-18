@@ -19,8 +19,12 @@ maintainers decide adoption and merging.
 
 Changes to `main` go through a PR with the existing `test` check passing and
 the branch up to date. Force pushes and deletion of `main` are disabled,
-including for administrators. A separate approving reviewer is not required;
-dotsweeper review is not a required merge check.
+including for administrators.
+
+Contributing from a fork? Open a PR as usual. The maintainer handles any
+workflow approvals and the final merge checks. The owner reviews and approves
+the latest revision on GitHub before merging. If you push another commit,
+the owner will review the update. You do not need to request access.
 
 ## Licensing contributions
 

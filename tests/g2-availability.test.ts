@@ -202,6 +202,41 @@ test('an announcement stays unassigned if another pairing appears during its una
   assert.equal(decision.details().end, 'no_unique_peer');
 });
 
+test('a retry that runs out of time during peer validation keeps the last G2 answer', async t => {
+  let now = 0;
+  t.mock.method(performance, 'now', () => now);
+  t.mock.timers.enable({apis: ['setTimeout']});
+  const mac = new G2DeliveryAvailability(() => {
+    // The retry starts on time, but checking the current pairing consumes the rest of the hold.
+    if (now === 10) now = 101;
+    return true;
+  }, () => now, 40, 100, 10);
+  t.after(() => mac.close());
+  let challenges = 0;
+  t.after(mac.changes.subscribe(() => { challenges++; }));
+  mac.observe('owner', 'phone');
+  const pending = mac.check('owner');
+  const {id} = mac.challenge('owner', 'phone')!;
+  const device = new GlassesAvailability();
+  const sample = await device.sample({callEvenApp: async () => ({model: 'g2',
+    status: {connectType: 'connected', isInCase: null, isCharging: false, isWearing: false}})});
+  assert.equal(sample.state, 'unknown');
+  assert.equal(sample.signals.inCase, 'other');
+  assert.ok(mac.respond('owner', 'phone', {id, ...sample}));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  now = 10;
+  t.mock.timers.tick(10);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  t.mock.timers.tick(100);
+  const decision = await pending;
+  assert.equal(decision.state(), 'unknown');
+  assert.equal(decision.details().end, 'deadline');
+  assert.equal(challenges, 1);
+  assert.equal(decision.details().rechecks, 0);
+  assert.equal(decision.details().source, 'companion');
+  assert.deepEqual(decision.details().signals, sample.signals);
+});
+
 test('a sleeping or older companion cannot prolong the send by holding the long poll', async () => {
   const mac = new G2DeliveryAvailability(() => true, () => performance.now(), 10, 60, 5);
   mac.observe('paired', 'older');

@@ -167,16 +167,20 @@ export class G2DeliveryAvailability {
   private async checkUntil(owner: string, bound: boolean, deadline: number, trace: CheckTrace): Promise<DeliveryObservation> {
     const finished = () => this.unresolved(trace, this.closed ? 'relay_closed' : 'deadline',
       bound || (!this.closed && !this.hasOtherPeer(owner)) ? owner : undefined);
-    if (this.closed || performance.now() >= deadline) return finished();
+    const holdRemaining = deadline - performance.now();
+    if (this.closed || holdRemaining <= 0) return finished();
     let timer: ReturnType<typeof setTimeout>;
-    const expired = new Promise<DeliveryAvailability>(resolve => { timer = setTimeout(() => resolve('unknown'), deadline - performance.now()); });
+    const expired = new Promise<DeliveryAvailability>(resolve => { timer = setTimeout(() => resolve('unknown'), holdRemaining); });
     try {
       while (!this.closed && performance.now() < deadline) {
         this.prune();
         if (!bound && [...this.peers.keys()].some(other => other !== owner)) return this.unresolved(trace, 'no_unique_peer');
         const peer = this.peers.get(owner);
         if (peer) {
-          const reading = peer.reading ?? this.start(peer, deadline - performance.now());
+          // Peer validation may have used the remaining time. Keep the last real check in the trace.
+          const checkRemaining = deadline - performance.now();
+          if (checkRemaining <= 0) return finished();
+          const reading = peer.reading ?? this.start(peer, checkRemaining);
           if (reading !== trace.last) { trace.last = reading; trace.attempts++; }
           const state = await Promise.race([reading.result, expired]);
           const observation = this.observation(owner, peer, reading, state, bound);
